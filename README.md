@@ -1,6 +1,6 @@
 # やることリスト（Next.js + localStorage）
 
-公開 URL：（公開後に記入）
+公開 URL：https://nextjs-todo-localstorage.vercel.app
 
 やることを **追加・完了・編集・削除** できる、シンプルな To Do リストの Web アプリです。
 データはブラウザの localStorage に保存されるので、ブラウザを閉じても残ります。ログインは要りません。
