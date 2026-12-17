@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# やることリスト（Next.js + localStorage）
 
-## Getting Started
+公開 URL：（公開後に記入）
 
-First, run the development server:
+やることを **追加・完了・編集・削除** できる、シンプルな To Do リストの Web アプリです。
+データはブラウザの localStorage に保存されるので、ブラウザを閉じても残ります。ログインは要りません。
+
+<!-- スクショ：docs/screenshot.png（公開後に追加） -->
+
+## できること
+
+- やることを追加（空欄は押せない・同じ文は一言確認）
+- ☐ を押して完了（押した瞬間に ☑ と取り消し線）。「元に戻す」付き
+- 文字を押してその場で編集
+- 削除（すぐ消えて「元に戻す」付き）
+- 未完了／完了／すべて の絞り込み（件数つき）
+- 別のタブで変えた内容も自動で反映
+
+## 使う技術
+
+- Next.js 16.5（App Router）／ React 19.3 ／ TypeScript
+- Tailwind CSS 4
+- ブラウザの localStorage（保存先）
+- Vercel（公開）
+- puppeteer-core（受け入れテストの自動化）
+
+## 画面づくりで気をつけたこと（UI/UX 5つの落とし穴）
+
+| 落とし穴 | 対策 |
+|---|---|
+| 項目が多すぎる | 入力欄・絞り込み・一覧だけ |
+| 専門用語 | 「やること」「追加」「削除」「元に戻す」 |
+| 無反応に見える | 押した瞬間に ☑、操作のたびにお知らせ |
+| スマホで文字が小さい | 文字16px以上・ボタン44px以上 |
+| 色だけで区別 | ✓・取り消し線・🗑・太字も併用 |
+
+## 事前準備
+
+- Node.js 20 以上（開発では 24 を使用）
+
+## 使い方（手元で動かす）
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ブラウザで http://localhost:3000 を開きます。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## テスト
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npx next start -p 3123
+node tests/e2e.mjs http://localhost:3123
+```
 
-## Learn More
+Mac の Google Chrome を画面に出さずに動かし、受け入れテスト T1〜T13 を確かめます（要件定義書の8章）。
 
-To learn more about Next.js, take a look at the following resources:
+## 秘密ファイルの用意の仕方
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+このアプリは鍵・パスワードを使わないので、秘密ファイルは要りません。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 注意
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- データは「その端末のそのブラウザ」にだけ保存されます。スマホとパソコンでは別のリストになります
+- ブラウザの履歴・サイトデータを消すと、リストも消えます

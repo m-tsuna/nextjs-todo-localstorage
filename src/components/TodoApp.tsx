@@ -1,0 +1,409 @@
+"use client";
+// やることリストの本体（ブラウザの中だけで動く部品）。
+// 追加・完了・編集・削除・絞り込みと、localStorage への保存をここで行う。
+
+import { use, useEffect, useRef, useState } from "react";
+import { browser } from "react-dom";
+import {
+  MAX_TEXT_LENGTH,
+  STORAGE_KEY,
+  createTodo,
+  loadTodos,
+  saveTodos,
+  type Todo,
+} from "@/lib/storage";
+
+// ===== 設定 =====
+const CHECK_SHOW_MS = 500; // ☑ を見せてから一覧を動かすまでの時間
+const TOAST_MS = 6000; // お知らせ（「元に戻す」付き）を出しておく時間
+
+type Filter = "active" | "done" | "all";
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: "active", label: "未完了" },
+  { key: "done", label: "完了" },
+  { key: "all", label: "すべて" },
+];
+
+// 画面の下に出すお知らせ。undo があれば「元に戻す」ボタンを付ける
+type Toast = { id: number; message: string; undo?: () => void };
+
+export default function TodoApp() {
+  // サーバーでは作らず、ブラウザで初めて作る（保存場所はブラウザにしか無いため）
+  use(browser("やることはブラウザの localStorage に保存しています"));
+
+  // 最初に1回だけ保存場所を読む
+  const [initial] = useState(loadTodos);
+  const [todos, setTodos] = useState<Todo[]>(initial.todos);
+  // タイマーの中からも最新の一覧を使えるよう、同じものを ref にも持つ
+  const todosRef = useRef<Todo[]>(initial.todos);
+
+  const [warning, setWarning] = useState<string | null>(initial.warning);
+  const [filter, setFilter] = useState<Filter>("active"); // よく使う「未完了」を最初に出す
+  const [text, setText] = useState("");
+  const [askDuplicate, setAskDuplicate] = useState(false);
+  const [pendingIds, setPendingIds] = useState<string[]>([]); // ☑ を見せている途中の行
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [toast, setToast] = useState<Toast | null>(null);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toastSeq = useRef(0); // お知らせの通し番号（出し直したことを画面に伝える）
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const checkTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  // 一覧を変えて保存する（すべての変更はここを通す）
+  function commit(next: Todo[]) {
+    todosRef.current = next;
+    setTodos(next);
+    const error = saveTodos(next);
+    if (error) setWarning(error);
+  }
+
+  // お知らせを出す（前のお知らせは置き換える）
+  function showToast(message: string, undo?: () => void) {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastSeq.current += 1;
+    setToast({ id: toastSeq.current, message, undo });
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+  }
+
+  // 別のタブで変更されたら、この画面にも自動で反映する（読み直しボタンを押さなくてよい）
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key !== null && e.key !== STORAGE_KEY) return;
+      const result = loadTodos();
+      todosRef.current = result.todos;
+      setTodos(result.todos);
+    }
+    window.addEventListener("storage", onStorage);
+    const timers = checkTimers.current;
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      timers.forEach(clearTimeout);
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  // ===== 追加 =====
+  const trimmed = text.trim();
+
+  function addTodo(force: boolean) {
+    if (!trimmed) return;
+    // 同じ文の未完了がすでにあれば、一言聞く（二重に押した・打ち間違いを防ぐ）
+    if (!force && todosRef.current.some((t) => !t.done && t.text === trimmed)) {
+      setAskDuplicate(true);
+      return;
+    }
+    const todo = createTodo(trimmed);
+    commit([todo, ...todosRef.current]); // 新しいものを一番上に
+    setText("");
+    setAskDuplicate(false);
+    if (filter === "done") setFilter("active"); // 追加したものが見える絞り込みにする
+    showToast(`「${trimmed}」を追加しました`);
+    inputRef.current?.focus();
+  }
+
+  // ===== 完了・未完了に戻す =====
+  // 押した瞬間に ☑ と取り消し線を見せ、0.5秒後に一覧を動かす
+  function toggleDone(todo: Todo) {
+    if (checkTimers.current.has(todo.id)) return; // 見せている途中の2回押しは無視
+    setPendingIds((ids) => [...ids, todo.id]);
+    const timer = setTimeout(() => {
+      checkTimers.current.delete(todo.id);
+      setPendingIds((ids) => ids.filter((id) => id !== todo.id));
+      const current = todosRef.current.find((t) => t.id === todo.id);
+      if (!current) return; // その間に別のタブで消されていたら何もしない
+      const nextDone = !current.done;
+      commit(todosRef.current.map((t) => (t.id === todo.id ? { ...t, done: nextDone } : t)));
+      showToast(
+        nextDone ? `「${current.text}」を完了にしました` : `「${current.text}」を未完了に戻しました`,
+        () => {
+          // この行の「完了」だけを元に戻す（ほかの行の変更は消さない）
+          commit(
+            todosRef.current.map((t) => (t.id === todo.id ? { ...t, done: !nextDone } : t)),
+          );
+          setToast(null);
+        },
+      );
+    }, CHECK_SHOW_MS);
+    checkTimers.current.set(todo.id, timer);
+  }
+
+  // ===== 削除 =====
+  // 確認の画面は出さず、すぐ消して「元に戻す」を出す
+  function deleteTodo(todo: Todo) {
+    const index = todosRef.current.findIndex((t) => t.id === todo.id);
+    if (index === -1) return;
+    commit(todosRef.current.filter((t) => t.id !== todo.id));
+    if (editingId === todo.id) setEditingId(null);
+    showToast(`「${todo.text}」を削除しました`, () => {
+      if (todosRef.current.some((t) => t.id === todo.id)) return;
+      const next = [...todosRef.current];
+      next.splice(Math.min(index, next.length), 0, todo); // 元の場所に戻す
+      commit(next);
+      setToast(null);
+    });
+  }
+
+  // ===== 編集 =====
+  function startEdit(todo: Todo) {
+    setEditingId(todo.id);
+    setEditText(todo.text);
+  }
+
+  function saveEdit() {
+    const value = editText.trim();
+    const target = todosRef.current.find((t) => t.id === editingId);
+    if (!value || !target) return;
+    setEditingId(null);
+    if (value === target.text) return; // 変わっていなければ何もしない
+    const before = target.text;
+    commit(todosRef.current.map((t) => (t.id === target.id ? { ...t, text: value } : t)));
+    showToast(`「${value}」に直しました`, () => {
+      commit(todosRef.current.map((t) => (t.id === target.id ? { ...t, text: before } : t)));
+      setToast(null);
+    });
+  }
+
+  // ===== 絞り込み =====
+  const counts = {
+    active: todos.filter((t) => !t.done).length,
+    done: todos.filter((t) => t.done).length,
+    all: todos.length,
+  };
+  const visible = todos.filter((t) =>
+    filter === "all" ? true : filter === "done" ? t.done : !t.done,
+  );
+  const emptyMessage =
+    todos.length === 0
+      ? "まだ何もありません。上の欄にやることを書いて「追加」を押してください。"
+      : filter === "active"
+        ? "未完了のやることはありません 🎉"
+        : filter === "done"
+          ? "完了したやることはまだありません。"
+          : "";
+
+  return (
+    <div>
+      {/* 保存できない・読めなかったときのお知らせ */}
+      {warning && (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2 rounded-lg border-2 border-amber-500 bg-amber-50 p-3 text-base"
+        >
+          <span aria-hidden="true">⚠️</span>
+          <p className="flex-1">{warning}</p>
+          <button
+            type="button"
+            onClick={() => setWarning(null)}
+            className="min-h-11 rounded-md px-3 font-bold underline"
+          >
+            閉じる
+          </button>
+        </div>
+      )}
+
+      {/* 入力欄 */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          addTodo(false);
+        }}
+      >
+        <label htmlFor="new-todo" className="mb-1 block text-base font-bold">
+          やること
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="new-todo"
+            ref={inputRef}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setAskDuplicate(false);
+            }}
+            maxLength={MAX_TEXT_LENGTH}
+            placeholder="例：牛乳を買う"
+            autoComplete="off"
+            className="min-h-12 min-w-0 flex-1 rounded-lg border-2 border-slate-400 bg-white px-3 text-base"
+          />
+          <button
+            type="submit"
+            disabled={!trimmed}
+            className="min-h-12 rounded-lg bg-blue-700 px-5 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+          >
+            ＋ 追加
+          </button>
+        </div>
+        {askDuplicate && (
+          <div role="alert" className="mt-2 rounded-lg bg-amber-50 p-3 text-base">
+            <p>
+              <span aria-hidden="true">⚠️ </span>
+              「{trimmed}」はすでにあります。もう1つ追加しますか？
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() => addTodo(true)}
+                className="min-h-11 rounded-md border-2 border-slate-500 bg-white px-4 font-bold"
+              >
+                追加する
+              </button>
+              <button
+                type="button"
+                onClick={() => setAskDuplicate(false)}
+                className="min-h-11 rounded-md px-4 underline"
+              >
+                やめる
+              </button>
+            </div>
+          </div>
+        )}
+      </form>
+
+      {/* 絞り込み（選んでいるものは色だけでなく、太字・下線・✓でも分かる） */}
+      <div role="group" aria-label="表示するやること" className="mt-6 flex gap-1 border-b-2 border-slate-200">
+        {FILTERS.map((f) => {
+          const selected = filter === f.key;
+          return (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => setFilter(f.key)}
+              className={`-mb-0.5 min-h-11 flex-1 border-b-4 px-2 text-base ${
+                selected
+                  ? "border-blue-700 font-bold text-blue-800"
+                  : "border-transparent text-slate-600"
+              }`}
+            >
+              {selected && <span aria-hidden="true">✓ </span>}
+              {f.label}（{counts[f.key]}）
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 一覧 */}
+      {visible.length === 0 ? (
+        <p className="py-10 text-center text-base text-slate-600">{emptyMessage}</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-slate-200">
+          {visible.map((todo) => {
+            const pending = pendingIds.includes(todo.id);
+            // 見せている途中は、押したあとの見た目にする
+            const shownDone = pending ? !todo.done : todo.done;
+            const editing = editingId === todo.id;
+            return (
+              <li key={todo.id} className="flex items-center gap-2 py-2">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={shownDone}
+                  aria-label={`「${todo.text}」を${todo.done ? "未完了に戻す" : "完了にする"}`}
+                  onClick={() => toggleDone(todo)}
+                  className="flex size-11 shrink-0 items-center justify-center rounded-md"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`flex size-7 items-center justify-center rounded-md border-2 text-lg font-bold ${
+                      shownDone
+                        ? "border-green-700 bg-green-700 text-white"
+                        : "border-slate-500 bg-white text-transparent"
+                    }`}
+                  >
+                    ✓
+                  </span>
+                </button>
+
+                {editing ? (
+                  <form
+                    className="flex min-w-0 flex-1 flex-wrap gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveEdit();
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      aria-label="やることを直す"
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setEditingId(null);
+                      }}
+                      maxLength={MAX_TEXT_LENGTH}
+                      className="min-h-11 min-w-0 flex-1 basis-40 rounded-md border-2 border-blue-700 bg-white px-2 text-base"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!editText.trim()}
+                      className="min-h-11 rounded-md bg-blue-700 px-3 font-bold text-white disabled:bg-slate-300 disabled:text-slate-600"
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="min-h-11 rounded-md px-3 underline"
+                    >
+                      やめる
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startEdit(todo)}
+                      title="押すと直せます"
+                      aria-label={`「${todo.text}」を直す`}
+                      className={`min-h-11 min-w-0 flex-1 rounded-md px-1 text-left text-base [overflow-wrap:anywhere] ${
+                        shownDone ? "text-slate-500 line-through" : ""
+                      }`}
+                    >
+                      {todo.text}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteTodo(todo)}
+                      aria-label={`「${todo.text}」を削除`}
+                      className="flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-base text-red-700"
+                    >
+                      <span aria-hidden="true">🗑</span>削除
+                    </button>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="mt-6 text-sm text-slate-600">
+        文字を押すと直せます。データはこの端末のブラウザに自動で保存されます（ほかの端末とは共有されません）。
+      </p>
+
+      {/* お知らせ（画面の下）。読み上げソフトにも伝わるよう aria-live にする */}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 flex justify-center px-4">
+        {toast && (
+          <div
+            key={toast.id}
+            className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-lg bg-slate-900 py-2 pl-4 pr-2 text-base text-white shadow-lg"
+          >
+            <span aria-hidden="true">✔</span>
+            <p className="[overflow-wrap:anywhere]">{toast.message}</p>
+            {toast.undo && (
+              <button
+                type="button"
+                onClick={toast.undo}
+                className="min-h-11 shrink-0 rounded-md px-3 font-bold text-sky-300 underline"
+              >
+                元に戻す
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

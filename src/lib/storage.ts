@@ -1,0 +1,98 @@
+// やることの一覧を、ブラウザの localStorage（ブラウザの中にある小さな保存場所）に
+// 読み書きする処理をまとめたファイルです。
+
+// ===== 設定 =====
+// 保存するときの名前（キー）。形を変えたときは v2 などにして、古いデータと混ざらないようにする
+export const STORAGE_KEY = "todo-app:v1";
+// 読めなかったデータを捨てずに逃がしておく場所
+export const BROKEN_BACKUP_KEY = "todo-app:broken-backup";
+// 1つのやることの最大文字数
+export const MAX_TEXT_LENGTH = 100;
+
+// やること1件の形
+export type Todo = {
+  id: string; // 見分けるための番号（ランダムな文字）
+  text: string; // やることの文
+  done: boolean; // 完了したら true
+  createdAt: number; // 追加した日時（ミリ秒）
+};
+
+// 読み込みの結果。読めなかったときは、利用者に知らせるための文を付ける
+export type LoadResult = { todos: Todo[]; warning: string | null };
+
+// 1件が正しい形かを確かめる（手で書き換えられた・壊れたデータを弾くため）
+function isTodo(value: unknown): value is Todo {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    typeof v.text === "string" &&
+    typeof v.done === "boolean" &&
+    typeof v.createdAt === "number"
+  );
+}
+
+// 保存してある一覧を読む
+export function loadTodos(): LoadResult {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    // ブラウザの設定で保存場所が使えないとき（Cookie を全部ブロックしている など）
+    return {
+      todos: [],
+      warning:
+        "このブラウザでは保存場所が使えません → ブラウザの設定で Cookie とサイトデータを許可してください。",
+    };
+  }
+  if (raw === null) return { todos: [], warning: null }; // 初めて開いたとき
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error("一覧の形ではありません");
+    const todos = parsed.filter(isTodo);
+    const skipped = parsed.length - todos.length;
+    return {
+      todos,
+      warning:
+        skipped > 0
+          ? `読めないデータが ${skipped} 件あったため、表示していません。`
+          : null,
+    };
+  } catch {
+    // 壊れたデータは消さずに別の場所へ逃がし、空の一覧から始める
+    try {
+      localStorage.setItem(BROKEN_BACKUP_KEY, raw);
+    } catch {
+      // 逃がせなくても、画面は動かす
+    }
+    return {
+      todos: [],
+      warning:
+        "保存されていたデータが読めなかったため、空の一覧から始めます（元のデータは別の場所に残しています）。",
+    };
+  }
+}
+
+// 一覧を保存する。失敗したら、利用者に見せる文を返す（成功なら null）
+export function saveTodos(todos: Todo[]): string | null {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+    return null;
+  } catch {
+    return "保存できませんでした → ブラウザのプライベート（シークレット）モードを解除するか、空き容量を確かめてください。いまの変更は、このページを閉じると消えます。";
+  }
+}
+
+// 新しいやることを1件作る
+export function createTodo(text: string): Todo {
+  return { id: newId(), text, done: false, createdAt: Date.now() };
+}
+
+// 新しい番号を作る（crypto.randomUUID が無い古いブラウザでも動くように）
+function newId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
