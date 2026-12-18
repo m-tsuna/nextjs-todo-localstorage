@@ -1,4 +1,4 @@
-// 受け入れテスト（T1〜T13）を、画面に出さない Chrome で自動で行うスクリプト。
+// 受け入れテスト（T1〜T13、課題3の追加分 T18〜）を、画面に出さない Chrome で自動で行うスクリプト。
 // 使い方：npm run build && npm start で起動してから
 //   node tests/e2e.mjs                       … 手元（http://localhost:3000）
 //   node tests/e2e.mjs https://xxx.vercel.app … 公開 URL
@@ -50,6 +50,27 @@ async function clickByText(text, p = page) {
   }, text);
   if (!ok) throw new Error(`ボタン「${text}」が見つかりません`);
 }
+// 今日から n 日後の日付 "YYYY-MM-DD"（テストを動かした日の端末の時刻で）
+function dayKey(n) {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+// 日付欄に値を入れる（React に伝わるよう、元の setter で入れて input イベントを送る）
+async function setDate(selector, value, p = page) {
+  await p.$eval(selector, (el, v) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+}
+// 一覧の各行の「文」と「締め切りの表示」を上から順に取り出す
+const rows = (p = page) =>
+  p.$$eval("main li", (lis) =>
+    lis.map((li) => ({
+      text: li.querySelector('button[aria-label$="を直す"]')?.innerText.trim(),
+      due: li.querySelector("p")?.innerText.trim() ?? "",
+      dueBold: li.querySelector("p") ? Number(getComputedStyle(li.querySelector("p")).fontWeight) >= 700 : false,
+    })));
 const tab = (label, p = page) =>
   p.evaluate((l) => {
     const b = [...document.querySelectorAll("[aria-pressed]")].find((x) => x.innerText.replace("✓", "").trim().startsWith(l));
@@ -87,7 +108,7 @@ try {
   // T4 完了（押した瞬間に☑、0.5秒後に移動、元に戻す）
   await page.click('main li button[role=checkbox]'); // 一番上＝宿題を出す
   const instant = await page.$eval("main li button[role=checkbox]", (b) => b.getAttribute("aria-checked"));
-  const strike = await page.$eval("main li button:nth-of-type(2)", (b) => getComputedStyle(b).textDecorationLine);
+  const strike = await page.$eval('main li button[aria-label$="を直す"]', (b) => getComputedStyle(b).textDecorationLine);
   await sleep(800);
   const afterMove = await texts();
   const toastOk = (await bodyText()).includes("「宿題を出す」を完了にしました");
@@ -195,6 +216,131 @@ try {
   check("T12", "幅390px：文字16px以上・ボタン44px以上（補足の1行だけ14px）",
     m.smallText.length === 0 && m.smallBtns.length === 0, JSON.stringify({ 小さい文字: m.smallText, 小さいボタン: m.smallBtns }));
   check("T13", "100文字・長い URL でも横にはみ出さない", !m.overflow);
+
+  // ===== 課題3 F8 締め切り日 =====
+  await page.evaluate(() => localStorage.clear());
+  await open();
+
+  // T18 締め切りを付けて追加
+  await setDate("#new-due", dayKey(7));
+  await add("来週の課題");
+  await sleep(100);
+  const r18 = await rows();
+  check("T18", "締め切りを付けて追加すると、日付と「あと○日」が出る",
+    r18[0].text === "来週の課題" && r18[0].due.includes("あと7日") && r18[0].due.startsWith("📅"),
+    JSON.stringify(r18));
+
+  // T19・T20 並び順と見た目、過去の日付は一言聞く
+  await add("日付なし");
+  await setDate("#new-due", dayKey(-3));
+  await add("過ぎた課題");
+  await sleep(100);
+  const asked20 = (await bodyText()).includes("締め切りが過去の日付");
+  const notYet = !(await texts()).includes("過ぎた課題");
+  await clickByText("追加する");
+  await sleep(100);
+  check("T20", "過去の日付で追加すると一言聞かれ、「追加する」で追加できる",
+    asked20 && notYet && (await texts()).includes("過ぎた課題"));
+  await setDate("#new-due", dayKey(0));
+  await add("今日の課題");
+  await setDate("#new-due", dayKey(1));
+  await add("明日の課題");
+  await sleep(100);
+  const r19 = await rows();
+  const order = r19.map((r) => r.text).join(",");
+  const byText = Object.fromEntries(r19.map((r) => [r.text, r]));
+  check("T19", "締め切りの近い順・日付なしは下。今日は ⏰、過ぎたものは ⚠ と太字（赤）",
+    order === "過ぎた課題,今日の課題,明日の課題,来週の課題,日付なし"
+      && byText["今日の課題"].due === "⏰ 今日まで"
+      && byText["過ぎた課題"].due.startsWith("⚠") && byText["過ぎた課題"].due.endsWith("3日過ぎ")
+      && byText["過ぎた課題"].dueBold && !byText["明日の課題"].dueBold
+      && byText["明日の課題"].due.includes("あと1日") && byText["日付なし"].due === "",
+    JSON.stringify(r19));
+
+  // T21 編集で日付を変える・消す → 元に戻す
+  const editOf = async (name) => {
+    await page.evaluate((n) => document.querySelector(`button[aria-label="「${n}」を直す"]`).click(), name);
+    await page.waitForSelector('input[aria-label="締め切りを直す"]');
+  };
+  await editOf("日付なし");
+  await setDate('input[aria-label="締め切りを直す"]', dayKey(2));
+  await page.keyboard.press("Enter");
+  await sleep(100);
+  const changed = (await rows()).find((r) => r.text === "日付なし");
+  await editOf("来週の課題");
+  await clickByText("日付を消す");
+  await clickByText("保存");
+  await sleep(100);
+  const cleared = (await rows()).find((r) => r.text === "来週の課題");
+  await clickByText("元に戻す");
+  await sleep(100);
+  const restored = (await rows()).find((r) => r.text === "来週の課題");
+  check("T21", "編集で日付を変える・消せる。元に戻すと前の日付に戻る",
+    changed.due.includes("あと2日") && cleared.due === "" && restored.due.includes("あと7日"),
+    JSON.stringify({ changed, cleared, restored }));
+
+  // T21b レビューの指摘：年が5けたの日付は押せない・日付を消すと問いかけも消える・すべては未完了が先
+  await setDate("#new-due", "20266-12-25");
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.type("#new-todo", "年が5けた");
+  await sleep(100);
+  const badYear = await page.$eval("button[type=submit]", (b) => b.disabled)
+    && (await bodyText()).includes("日付が正しくないか、途中までしか入っていません →");
+  await clickByText("日付を消す");
+  await setDate("#new-due", dayKey(-1));
+  await page.click("button[type=submit]");
+  await sleep(100);
+  await clickByText("日付を消す");
+  await sleep(100);
+  const askGone = !(await bodyText()).includes("締め切りが過去の日付");
+  await page.click("button[type=submit]");
+  await sleep(100);
+  // 過ぎた課題を完了にして「すべて」を見る
+  await page.click('button[aria-label="「過ぎた課題」を完了にする"]');
+  await sleep(800);
+  await tab("すべて");
+  await sleep(100);
+  const allOrder = await texts();
+  await tab("未完了");
+  check("T21b", "年が5けたの日付は押せない・日付を消すと問いかけも消える・すべては未完了が先",
+    badYear && askGone && allOrder[allOrder.length - 1] === "過ぎた課題",
+    JSON.stringify({ badYear, askGone, allOrder }));
+
+  // T21c レビューの指摘：日付を途中まで入れたら押せない → 日付を消すと押せる
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.type("#new-todo", "日付が途中");
+  await page.click("#new-due");
+  await page.keyboard.type("2026"); // 年だけ入れて、月・日は空のまま
+  await sleep(100);
+  const partial = await page.evaluate(() => ({
+    value: document.querySelector("#new-due").value,
+    badInput: document.querySelector("#new-due").validity.badInput,
+    disabled: document.querySelector("button[type=submit]").disabled,
+    msg: document.body.innerText.includes("途中までしか入っていません"),
+  }));
+  await clickByText("日付を消す");
+  await sleep(100);
+  const afterClear = await page.evaluate(() => ({
+    badInput: document.querySelector("#new-due").validity.badInput,
+    disabled: document.querySelector("button[type=submit]").disabled,
+  }));
+  check("T21c", "日付を途中まで入れると押せず知らせる・日付を消すと押せる",
+    partial.badInput && partial.disabled && partial.msg && !afterClear.badInput && !afterClear.disabled,
+    JSON.stringify({ partial, afterClear }));
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.keyboard.press("Backspace");
+
+  // T22 前の版の形（締め切りなし）のデータもそのまま読める
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([
+    { id: "old-1", text: "前の版のやること", done: false, createdAt: 1 },
+    { id: "bad-due", text: "日付が壊れたやること", done: false, createdAt: 2, due: null },
+  ])), KEY);
+  await open();
+  const r22 = await rows();
+  check("T22", "前の版の形のデータも表示される・日付が壊れていても、やることは残る",
+    r22.length === 2 && r22.some((r) => r.text === "日付が壊れたやること" && r.due === "")
+      && !(await bodyText()).includes("読めない"),
+    JSON.stringify(r22));
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);
   results.push({ ok: false });
