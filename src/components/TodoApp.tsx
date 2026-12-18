@@ -348,42 +348,43 @@ export default function TodoApp() {
         </div>
       )}
 
-      {/* 入力欄 */}
+      {/* 入力欄：入れる項目を1つの枠にまとめ、上から「やること → 締め切り・くり返し → 追加」の順に並べる */}
       <form
+        aria-labelledby="add-heading"
         onSubmit={(e) => {
           e.preventDefault();
           addTodo(false);
         }}
+        className="rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm"
       >
+        <h2 id="add-heading" className="mb-3 text-lg font-bold">
+          ＋ やることを追加
+        </h2>
         <label htmlFor="new-todo" className="mb-1 block text-base font-bold">
           やること
         </label>
-        <div className="flex gap-2">
-          <input
-            id="new-todo"
-            ref={inputRef}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setAsk(null);
-            }}
-            maxLength={MAX_TEXT_LENGTH}
-            placeholder="例：牛乳を買う"
-            autoComplete="off"
-            className="min-h-12 min-w-0 flex-1 rounded-lg border-2 border-slate-400 bg-white px-3 text-base"
-          />
-          <button
-            type="submit"
-            disabled={!trimmed || dueInvalid}
-            className="min-h-12 rounded-lg bg-blue-700 px-5 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-          >
-            ＋ 追加
-          </button>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <label htmlFor="new-due" className="text-base">
-            締め切り（なくてもよい）
+        <input
+          id="new-todo"
+          ref={inputRef}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setAsk(null);
+          }}
+          maxLength={MAX_TEXT_LENGTH}
+          placeholder="例：牛乳を買う"
+          autoComplete="off"
+          className="min-h-12 w-full rounded-lg border-2 border-slate-400 bg-white px-3 text-base"
+        />
+        {/* なくてもよい項目は、薄い色の囲みにまとめる。見出し（左）と入れる欄（右）を縦にそろえる */}
+        <fieldset className="mt-3 rounded-lg bg-slate-50 p-3">
+          <legend className="sr-only">締め切りとくり返し（なくてもよい）</legend>
+          <p className="mb-2 text-base text-slate-600">なくてもよい項目</p>
+          <div className="grid grid-cols-[4.5rem_1fr] items-center gap-x-2 gap-y-3">
+          <label htmlFor="new-due" className="self-start pt-2.5 text-base font-bold">
+            締め切り
           </label>
+          <div className="flex flex-wrap items-center gap-2">
           <input
             id="new-due"
             ref={dueRef}
@@ -417,20 +418,29 @@ export default function TodoApp() {
               日付を消す
             </button>
           )}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <label htmlFor="new-repeat" className="text-base">
+          </div>
+          <label htmlFor="new-repeat" className="self-start pt-2.5 text-base font-bold">
             くり返し
           </label>
+          <div className="flex flex-wrap items-center gap-2">
           <RepeatSelect
             id="new-repeat"
             value={repeat}
             onChange={setRepeat}
             disabled={!due || dueInvalid}
           />
-          {!due && <span className="text-base text-slate-600">（締め切りを入れると選べます）</span>}
-        </div>
-        {dueInvalid && <DateError />}
+          {!due && <span className="w-full text-base text-slate-600">締め切りを入れると選べます</span>}
+          </div>
+          </div>
+          {dueInvalid && <DateError />}
+        </fieldset>
+        <button
+          type="submit"
+          disabled={!trimmed || dueInvalid}
+          className="mt-3 min-h-12 w-full rounded-lg bg-blue-700 px-5 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+        >
+          ＋ 追加
+        </button>
         {ask && (
           <div role="alert" className="mt-2 rounded-lg bg-amber-50 p-3 text-base">
             <p>
