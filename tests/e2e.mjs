@@ -657,10 +657,8 @@ try {
     JSON.stringify({ cutLen: cut.length }));
 
   // 移すリンクをブラウザの中で作る（テスト用：同じ番号が2回入ったリンクなど、手で作った中身にする）
-  const packLink = (pg, items) => pg.evaluate(async (items) => {
-    const json = new TextEncoder().encode(JSON.stringify({ v: 1, items }));
-    const out = new Blob([json]).stream().pipeThrough(new CompressionStream("deflate-raw"));
-    const bytes = new Uint8Array(await new Response(out).arrayBuffer());
+  const packLink = (pg, items) => pg.evaluate((items) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ v: 2, items }));
     const b64 = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     return `${location.origin}/#move=${b64}`;
   }, items);
@@ -690,7 +688,7 @@ try {
     t29d.includes("移すリンクから 1件") && t29d.includes("Bの1") && !t29d.includes("Aの1"));
   await clickByText("やめる", p2);
 
-  // T29c レビューの指摘：縮める・戻すが無い古いブラウザでは、「作り直して」ではなく「ブラウザを新しく」と出す
+  // T29c 縮めない形に変えたので、CompressionStream の無い古いブラウザでも開いて足せる
   const old = await other.newPage();
   await old.evaluateOnNewDocument(() => {
     delete window.CompressionStream;
@@ -698,18 +696,36 @@ try {
   });
   await old.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
   await old.goto(link, { waitUntil: "networkidle0" });
+  await old.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  const t29c = await bodyText(old);
+  await clickByText("やめる", old);
+
+  // T29e レビュー2回目：枠が出ているときに、戻るボタンなどで移すリンクでない URL になったら枠を閉じる
+  await old.goto(link, { waitUntil: "networkidle0" });
+  await old.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await old.evaluate(() => { location.hash = "#top"; });
   await sleep(300);
-  const t29cOpen = await bodyText(old);
-  await clickByText("閉じる", old);
-  await old.evaluate((k) => localStorage.setItem(k, JSON.stringify([{ id: "o1", text: "古い端末の用事", done: false, createdAt: 1 }])), KEY);
+  const t29e = !(await bodyText(old)).includes("移すリンクから");
+
+  // T29f レビュー2回目：コピーの機能が無いページ（https でない など）では、手でコピーする欄を出す
+  await old.evaluate((k) => localStorage.setItem(k, JSON.stringify(
+    Array.from({ length: 40 }, (_, n) => ({ id: `long-${n}`, text: "あ".repeat(100), done: false, createdAt: n })),
+  )), KEY);
   await old.goto(BASE, { waitUntil: "networkidle0" });
+  await old.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: undefined }); });
   await clickByText("📲 ほかの端末に移す", old);
   await sleep(200);
-  const t29cMake = await bodyText(old);
-  check("T29c", "古いブラウザでは、開く側も送る側も「ブラウザを新しく」と出す（作っています…のまま止まらない）",
-    t29cOpen.includes("このブラウザでは移すリンクを読めません →") && !t29cOpen.includes("元の端末でもう一度")
-      && t29cMake.includes("このブラウザでは移すリンクを作れませんでした →") && !t29cMake.includes("リンクを作っています"));
+  await clickByText("リンクをコピー", old);
+  await sleep(200);
+  const t29f = await old.evaluate(() => ({
+    box: Boolean(document.querySelector('textarea[aria-label="移すリンク"]')),
+    msg: document.body.innerText.includes("コピーできませんでした →"),
+    long: document.body.innerText.includes("リンクが長くなっています"),
+  }));
+  check("T29c", "古いブラウザでも開いて読める・移すリンクでなくなったら枠を閉じる・コピーが無ければ手でコピーする欄・長いリンクは知らせる",
+    t29c.includes("移すリンクから 3件") && t29e && t29f.box && t29f.msg && t29f.long, JSON.stringify({ t29e, t29f }));
   await old.close();
+
   await other.close();
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);

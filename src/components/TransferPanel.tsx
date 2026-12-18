@@ -3,11 +3,11 @@
 // スマホは共有の画面（LINE など）で送り、パソコンなどはコピーして送れるようにする。
 //
 // 共有の画面とコピーは「押したその場」でしか許されない（iPhone の Safari は、await のあとだと断る）。
-// そのため、枠を開いたときに先にリンクを作っておき、ボタンではすぐに呼ぶ。
+// リンクは待たずに作れるので、表示のたびに作り、ボタンではすぐに呼ぶ。
 
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Todo } from "@/lib/storage";
-import { canTransfer, makeTransferLink } from "@/lib/transfer";
+import { LINK_WARN_LENGTH, makeTransferLink } from "@/lib/transfer";
 
 // ===== 設定 =====
 const SHARE_GUARD_MS = 1000; // 共有の2回押しを防ぐ時間（iPhone は閉じた知らせが来ないため、時間で区切る）
@@ -21,29 +21,16 @@ export default function TransferPanel({
   onCopied: (message: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [link, setLink] = useState<{ for: Todo[]; url: string } | null>(null); // どの一覧から作ったリンクか
-  const [problem, setProblem] = useState<"share" | "copy" | "make" | null>(null); // 送れなかったときの知らせ
+  const [problem, setProblem] = useState<"share" | "copy" | null>(null); // 送れなかったときの知らせ
   const sharingSince = useRef(0);
   const activeCount = todos.filter((t) => !t.done).length;
   const canShare = typeof navigator.share === "function";
-  // 一覧が変わったら作り直すまでは押せない（古い中身を送らない）
-  const url = link && link.for === todos ? link.url : null;
-
-  // 枠を開いている間は、一覧が変わるたびにリンクを作り直す
-  useEffect(() => {
-    if (!open || activeCount === 0 || !canTransfer()) return;
-    let alive = true;
-    makeTransferLink(todos, location.origin)
-      .then((made) => {
-        if (alive) setLink({ for: todos, url: made });
-      })
-      .catch(() => {
-        if (alive) setProblem("make"); // 「作っています…」のまま止まらないよう、作れなかったと知らせる
-      });
-    return () => {
-      alive = false;
-    };
-  }, [open, todos, activeCount]);
+  // 一覧が変わるたびに作り直す（待たずに作れる）
+  const url = useMemo(
+    () => (open && activeCount > 0 ? makeTransferLink(todos, location.origin) : null),
+    [open, activeCount, todos],
+  );
+  const tooLong = url !== null && url.length > LINK_WARN_LENGTH;
 
   function share() {
     if (!url || Date.now() - sharingSince.current < SHARE_GUARD_MS) return;
@@ -58,6 +45,11 @@ export default function TransferPanel({
   function copy() {
     if (!url) return;
     setProblem(null);
+    // https でないページなどでは、コピーの機能そのものが無い → 手でコピーする欄を出す
+    if (!navigator.clipboard?.writeText) {
+      setProblem("copy");
+      return;
+    }
     // writeText は押したその場で呼ぶ（await のあとだと断られる）
     navigator.clipboard
       .writeText(url)
@@ -79,10 +71,6 @@ export default function TransferPanel({
         <div className="mt-2 rounded-lg border-2 border-slate-300 bg-white p-3 text-base">
           {activeCount === 0 ? (
             <p>未完了のやることが無いので、移すものはありません。</p>
-          ) : !canTransfer() || problem === "make" ? (
-            <p role="alert" className="text-red-700">
-              このブラウザでは移すリンクを作れませんでした → ブラウザ（iPhone は iOS）を新しくするか、Chrome などほかのブラウザで開いてください。
-            </p>
           ) : (
             <>
               <p>
@@ -110,7 +98,11 @@ export default function TransferPanel({
                   {problem === "share" ? "コピーする" : "リンクをコピー"}
                 </button>
               </div>
-              {!url && <p className="mt-2 text-slate-600">リンクを作っています…</p>}
+              {tooLong && (
+                <p role="alert" className="mt-2 text-amber-800">
+                  ⚠️ 未完了が多く、リンクが長くなっています（{url.length}文字）。LINE では途中で切れることがあります → メールで送るか、終わったものを完了にしてから作り直してください。
+                </p>
+              )}
               {problem === "share" && (
                 <p role="alert" className="mt-2 text-red-700">
                   共有の画面を開けませんでした → 「コピーする」を押して、LINE やメールに貼り付けてください。
