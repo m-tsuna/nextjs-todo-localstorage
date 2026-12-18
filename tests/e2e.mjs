@@ -640,6 +640,30 @@ try {
   check("T28b", "一部だけ新しいリンクは新しい分だけ足し、「元に戻す」で足した分だけ消える",
     toast28b && count28b === 4 && (await texts(p2)).length === 3 && !(await texts(p2)).includes("新しい用事"));
 
+  // T27b 「送る（LINE など）」はスマホ（指で操作する端末）だけ。パソコンは「リンクをコピー」だけ
+  const shareShown = async (mobile) => {
+    const ctx = await browser.createBrowserContext(); // ほかのテストの保存場所を書き換えないよう、別にする
+    const pg = await ctx.newPage();
+    await pg.evaluateOnNewDocument(() => { navigator.share = async () => {}; }); // 共有が使えるブラウザにする
+    await pg.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1280, height: 800 });
+    await pg.goto(BASE, { waitUntil: "networkidle0" });
+    await pg.evaluate((k) => localStorage.setItem(k, JSON.stringify([{ id: "s1", text: "共有のテスト", done: false, createdAt: 1 }])), KEY);
+    await pg.goto(BASE, { waitUntil: "networkidle0" });
+    await clickByText("📲 ほかの端末に移す", pg);
+    await sleep(200);
+    const r = await pg.evaluate(() => ({
+      share: [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "送る（LINE など）"),
+      copy: [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "リンクをコピー"),
+      coarse: matchMedia("(any-pointer: coarse)").matches,
+    }));
+    await ctx.close();
+    return r;
+  };
+  const onPhone = await shareShown(true);
+  const onPc = await shareShown(false);
+  check("T27b", "「送る（LINE など）」はスマホだけに出て、パソコンは「リンクをコピー」だけ",
+    onPhone.share && onPhone.copy && !onPc.share && onPc.copy, JSON.stringify({ onPhone, onPc }));
+
   // T29 途中で切れたリンク・壊れたリンクでも止まらず知らせる
   const cut = link.slice(0, link.length - 12);
   await p2.goto(cut, { waitUntil: "networkidle0" });

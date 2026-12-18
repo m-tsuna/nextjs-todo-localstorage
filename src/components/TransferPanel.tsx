@@ -12,6 +12,8 @@ import { LINK_WARN_LENGTH, makeTransferLink } from "@/lib/transfer";
 // ===== 設定 =====
 const SHARE_GUARD_MS = 1000; // 共有の2回押しを防ぐ時間（iPhone は閉じた知らせが来ないため、時間で区切る）
 const SHARE_TITLE = "やることリスト（移すリンク）";
+// 指で操作できる端末か（any-pointer：キーボードやトラックパッドを付けた iPad も、指で触れれば含める）
+const TOUCH_DEVICE_QUERY = "(any-pointer: coarse)";
 
 export default function TransferPanel({
   todos,
@@ -24,7 +26,10 @@ export default function TransferPanel({
   const [problem, setProblem] = useState<"share" | "copy" | null>(null); // 送れなかったときの知らせ
   const sharingSince = useRef(0);
   const activeCount = todos.filter((t) => !t.done).length;
-  const canShare = typeof navigator.share === "function";
+  // 「送る」はスマホだけに出す。パソコンでも共有の画面は開くが、LINE が選べない（本人が試して分かった）。
+  // 指で操作できる端末（any-pointer: coarse）＝スマホ・タブレットとみなす
+  const canShare =
+    typeof navigator.share === "function" && window.matchMedia(TOUCH_DEVICE_QUERY).matches;
   // 一覧が変わるたびに作り直す（待たずに作れる）
   const url = useMemo(
     () => (open && activeCount > 0 ? makeTransferLink(todos, location.origin) : null),
