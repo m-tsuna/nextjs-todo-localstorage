@@ -13,6 +13,11 @@ const FORMAT_VERSION = 1; // 中身の形を変えたら上げる
 // リンクに入れる1件（短くするため、項目名を1〜2文字にする）
 type Packed = { i: string; t: string; d?: string; r?: string; rd?: number };
 
+// このブラウザで縮める・戻すができるか（iOS 16.3 までの Safari などはできない）
+export function canTransfer(): boolean {
+  return typeof CompressionStream === "function" && typeof DecompressionStream === "function";
+}
+
 // URL が移すリンクかどうか
 export function isTransferHash(hash: string): boolean {
   return hash.startsWith(HASH_PREFIX);
@@ -45,10 +50,12 @@ export async function readTransferHash(hash: string): Promise<Todo[] | null> {
     if (!Array.isArray(items)) return null;
     const now = Date.now();
     const todos: Todo[] = [];
+    const seen = new Set<string>(); // 同じ番号が2回入っていたら、最初の1件だけにする
     for (const raw of items) {
       if (typeof raw !== "object" || raw === null) continue;
       const p = raw as Record<string, unknown>;
-      if (typeof p.i !== "string" || typeof p.t !== "string" || !p.t.trim()) continue;
+      if (typeof p.i !== "string" || !p.i || seen.has(p.i) || typeof p.t !== "string" || !p.t.trim()) continue;
+      seen.add(p.i);
       // 保存データを読むときと同じ確かめ方で、壊れた項目（日付など）だけを外す
       todos.push(
         cleanTodo({

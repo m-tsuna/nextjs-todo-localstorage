@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Todo } from "@/lib/storage";
-import { makeTransferLink } from "@/lib/transfer";
+import { canTransfer, makeTransferLink } from "@/lib/transfer";
 
 // ===== 設定 =====
 const SHARE_GUARD_MS = 1000; // 共有の2回押しを防ぐ時間（iPhone は閉じた知らせが来ないため、時間で区切る）
@@ -22,7 +22,7 @@ export default function TransferPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<{ for: Todo[]; url: string } | null>(null); // どの一覧から作ったリンクか
-  const [problem, setProblem] = useState<"share" | "copy" | null>(null); // 送れなかったときの知らせ
+  const [problem, setProblem] = useState<"share" | "copy" | "make" | null>(null); // 送れなかったときの知らせ
   const sharingSince = useRef(0);
   const activeCount = todos.filter((t) => !t.done).length;
   const canShare = typeof navigator.share === "function";
@@ -31,11 +31,15 @@ export default function TransferPanel({
 
   // 枠を開いている間は、一覧が変わるたびにリンクを作り直す
   useEffect(() => {
-    if (!open || activeCount === 0) return;
+    if (!open || activeCount === 0 || !canTransfer()) return;
     let alive = true;
-    makeTransferLink(todos, location.origin).then((made) => {
-      if (alive) setLink({ for: todos, url: made });
-    });
+    makeTransferLink(todos, location.origin)
+      .then((made) => {
+        if (alive) setLink({ for: todos, url: made });
+      })
+      .catch(() => {
+        if (alive) setProblem("make"); // 「作っています…」のまま止まらないよう、作れなかったと知らせる
+      });
     return () => {
       alive = false;
     };
@@ -75,6 +79,10 @@ export default function TransferPanel({
         <div className="mt-2 rounded-lg border-2 border-slate-300 bg-white p-3 text-base">
           {activeCount === 0 ? (
             <p>未完了のやることが無いので、移すものはありません。</p>
+          ) : !canTransfer() || problem === "make" ? (
+            <p role="alert" className="text-red-700">
+              このブラウザでは移すリンクを作れませんでした → ブラウザ（iPhone は iOS）を新しくするか、Chrome などほかのブラウザで開いてください。
+            </p>
           ) : (
             <>
               <p>

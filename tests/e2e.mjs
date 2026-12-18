@@ -655,6 +655,61 @@ try {
     t29a.includes("移すリンクが読めませんでした → 元の端末でもう一度リンクを作り")
       && t29b.includes("移すリンクが読めませんでした →") && (await texts(p2)).length === 3,
     JSON.stringify({ cutLen: cut.length }));
+
+  // 移すリンクをブラウザの中で作る（テスト用：同じ番号が2回入ったリンクなど、手で作った中身にする）
+  const packLink = (pg, items) => pg.evaluate(async (items) => {
+    const json = new TextEncoder().encode(JSON.stringify({ v: 1, items }));
+    const out = new Blob([json]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const bytes = new Uint8Array(await new Response(out).arrayBuffer());
+    const b64 = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `${location.origin}/#move=${b64}`;
+  }, items);
+
+  // T29b レビューの指摘：同じ番号が2回・空の番号が入ったリンクでも、同じ番号のやることは1件だけ
+  await p2.evaluate((k) => localStorage.setItem(k, "[]"), KEY);
+  await p2.goto(BASE, { waitUntil: "networkidle0" }); // 空の一覧で開き直す（同じタブの書き換えは storage イベントが来ない）
+  const dupLink = await packLink(p2, [{ i: "x", t: "A" }, { i: "x", t: "B" }, { i: "", t: "空の番号" }]);
+  await p2.goto(dupLink, { waitUntil: "networkidle0" });
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await clickByText("いまのリストに足す", p2);
+  await sleep(200);
+  const saved29b = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check("T29b", "同じ番号が2回・空の番号が入ったリンクでも、足すのは番号のある最初の1件だけ",
+    saved29b.length === 1 && saved29b[0].id === "x" && saved29b[0].text === "A", JSON.stringify(saved29b));
+
+  // T29d レビューの指摘：開いたままのタブにリンク A → すぐ B を貼っても、B の中身が出る
+  const linkA = await packLink(p2, [{ i: "a1", t: "Aの1" }, { i: "a2", t: "Aの2" }]);
+  const linkB = await packLink(p2, [{ i: "b1", t: "Bの1" }]);
+  await p2.evaluate((a, b) => {
+    location.hash = new URL(a).hash;
+    location.hash = new URL(b).hash;
+  }, linkA, linkB);
+  await sleep(500);
+  const t29d = await bodyText(p2);
+  check("T29d", "リンクを続けて貼ったら、あとのリンクの中身だけが出る",
+    t29d.includes("移すリンクから 1件") && t29d.includes("Bの1") && !t29d.includes("Aの1"));
+  await clickByText("やめる", p2);
+
+  // T29c レビューの指摘：縮める・戻すが無い古いブラウザでは、「作り直して」ではなく「ブラウザを新しく」と出す
+  const old = await other.newPage();
+  await old.evaluateOnNewDocument(() => {
+    delete window.CompressionStream;
+    delete window.DecompressionStream;
+  });
+  await old.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await old.goto(link, { waitUntil: "networkidle0" });
+  await sleep(300);
+  const t29cOpen = await bodyText(old);
+  await clickByText("閉じる", old);
+  await old.evaluate((k) => localStorage.setItem(k, JSON.stringify([{ id: "o1", text: "古い端末の用事", done: false, createdAt: 1 }])), KEY);
+  await old.goto(BASE, { waitUntil: "networkidle0" });
+  await clickByText("📲 ほかの端末に移す", old);
+  await sleep(200);
+  const t29cMake = await bodyText(old);
+  check("T29c", "古いブラウザでは、開く側も送る側も「ブラウザを新しく」と出す（作っています…のまま止まらない）",
+    t29cOpen.includes("このブラウザでは移すリンクを読めません →") && !t29cOpen.includes("元の端末でもう一度")
+      && t29cMake.includes("このブラウザでは移すリンクを作れませんでした →") && !t29cMake.includes("リンクを作っています"));
+  await old.close();
   await other.close();
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);

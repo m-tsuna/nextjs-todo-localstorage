@@ -28,7 +28,7 @@ import {
   type DueTone,
   type Repeat,
 } from "@/lib/dates";
-import { isLineBrowser, isTransferHash, readTransferHash } from "@/lib/transfer";
+import { canTransfer, isLineBrowser, isTransferHash, readTransferHash } from "@/lib/transfer";
 import TransferPanel from "@/components/TransferPanel";
 
 // ===== 設定 =====
@@ -52,7 +52,7 @@ const DUE_STYLE: Record<DueTone, string> = {
 };
 
 // 移すリンクを開いたときの状態（読めた中身、または読めなかった）
-type Incoming = { items: Todo[] } | "broken";
+type Incoming = { items: Todo[] } | "broken" | "unsupported";
 
 // 画面の下に出すお知らせ。undo があれば「元に戻す」ボタンを付ける
 type Toast = { id: number; message: string; undo?: () => void };
@@ -94,6 +94,7 @@ export default function TodoApp() {
   const toastSeq = useRef(0); // お知らせの通し番号（出し直したことを画面に伝える）
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const checkTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const readSeq = useRef(0); // 移すリンクの読み込みの番号（古い読み込みの結果を捨てるため）
 
   // 一覧を変えて保存する（すべての変更はここを通す）
   function commit(next: Todo[]) {
@@ -115,8 +116,18 @@ export default function TodoApp() {
   // 開いたままのタブにリンクを貼ったとき（# のうしろだけが変わる）も拾う
   useEffect(() => {
     function readHash() {
-      if (!isTransferHash(location.hash)) return;
-      readTransferHash(location.hash).then((items) => setIncoming(items ? { items } : "broken"));
+      const hash = location.hash;
+      const seq = ++readSeq.current; // 何回目の読み込みか（あとから始めた読み込みだけを使う）
+      if (!isTransferHash(hash)) return;
+      if (!canTransfer()) {
+        setIncoming("unsupported"); // リンクが壊れているのではなく、このブラウザが戻せない
+        return;
+      }
+      readTransferHash(hash).then((items) => {
+        // 読んでいる間に別のリンクを貼った・閉じたときは、古い結果を出さない
+        if (seq !== readSeq.current || location.hash !== hash) return;
+        setIncoming(items ? { items } : "broken");
+      });
     }
     readHash();
     window.addEventListener("hashchange", readHash);
@@ -125,6 +136,7 @@ export default function TodoApp() {
 
   // 移すリンクを読み終えたら、URL から # のうしろを消す（開き直しても二重に読まない）
   function closeIncoming() {
+    readSeq.current += 1; // 読んでいる途中のものがあっても、もう出さない
     history.replaceState(null, "", location.pathname);
     setIncoming(null);
   }
@@ -657,11 +669,13 @@ function IncomingBanner({
   onClose: () => void;
 }) {
   const box = "mb-4 rounded-lg border-2 p-3 text-base";
-  if (incoming === "broken") {
+  if (incoming === "broken" || incoming === "unsupported") {
     return (
       <div role="alert" className={`${box} border-amber-500 bg-amber-50`}>
         <p>
-          ⚠️ 移すリンクが読めませんでした → 元の端末でもう一度リンクを作り、最後までコピーされているか確かめてください。
+          {incoming === "broken"
+            ? "⚠️ 移すリンクが読めませんでした → 元の端末でもう一度リンクを作り、最後までコピーされているか確かめてください。"
+            : "⚠️ このブラウザでは移すリンクを読めません → ブラウザ（iPhone は iOS）を新しくするか、Chrome などほかのブラウザでリンクを開いてください。"}
         </p>
         <button type="button" onClick={onClose} className="mt-2 min-h-11 rounded-md px-3 font-bold underline">
           閉じる
