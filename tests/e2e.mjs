@@ -557,6 +557,176 @@ try {
   check("T25c", "9999年を超える次の回は作らず、お知らせにも「次は」を出さない",
     saved25c.length === 1 && saved25c[0].done && !(await bodyText()).includes("次は"),
     JSON.stringify(saved25c));
+
+  // ===== 課題3 F10 別の端末に移す =====
+  await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
+    { id: "t-a", text: "燃えるゴミを出す", done: false, createdAt: 1, due, repeat: "weekly", fromId: "x", edited: true },
+    { id: "t-b", text: "家賃を払う", done: false, createdAt: 2, due: "2030-02-28", repeat: "monthly", repeatDay: 31 },
+    { id: "t-c", text: "終わったこと", done: true, createdAt: 3 },
+    { id: "t-d", text: "日付なしのメモ", done: false, createdAt: 4 },
+  ])), KEY, dayKey(3));
+  await open();
+  // コピーしたリンクを受け取るため、クリップボードへの書き込みを記録だけするにせものに替える
+  await page.evaluate(() => {
+    Clipboard.prototype.writeText = async function (t) { window.__copied = t; };
+  });
+  await clickByText("📲 ほかの端末に移す");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "リンクをコピー" && !b.disabled));
+  const panelText = await bodyText();
+  await clickByText("リンクをコピー");
+  await sleep(200);
+  const link = await page.evaluate(() => window.__copied);
+  const copiedToast = (await bodyText()).includes("リンクをコピーしました →");
+
+  // 空のブラウザ（別の保存場所）で開く
+  const other = await browser.createBrowserContext();
+  const p2 = await other.newPage();
+  await p2.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await p2.goto(link, { waitUntil: "networkidle0" });
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  const banner = await bodyText(p2);
+  const beforeAdd = await texts(p2);
+  await clickByText("いまのリストに足す", p2);
+  await sleep(200);
+  const r27 = await rows(p2);
+  const saved27 = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  const url27 = p2.url();
+  const a27 = saved27.find((t) => t.id === "t-a");
+  const b27 = saved27.find((t) => t.id === "t-b");
+  check("T27", "移すリンクを空のブラウザで開いて「足す」→ 未完了だけが日付・くり返しごと入る・URL から # が消える",
+    panelText.includes("未完了の 3件") && copiedToast && link.includes("?openExternalBrowser=1#move=")
+      && banner.includes("移すリンクから 3件 のやることを読み込みます") && beforeAdd.length === 0
+      && saved27.length === 3 && !saved27.some((t) => t.id === "t-c" || t.done)
+      && a27.due === dayKey(3) && a27.repeat === "weekly" && !("fromId" in a27) && !("edited" in a27)
+      && b27.repeatDay === 31 && r27.some((r) => r.text === "燃えるゴミを出す" && r.due.includes("🔁 毎週"))
+      && !url27.includes("#") && !url27.includes("openExternalBrowser")
+      && (await bodyText(p2)).includes("3件を追加しました"),
+    JSON.stringify({ linkLength: link.length, url27, saved27 }));
+
+  // T28 同じリンクをもう一度開いて「足す」→ 二重に入らない
+  await p2.goto(link, { waitUntil: "networkidle0" });
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await clickByText("いまのリストに足す", p2);
+  await sleep(200);
+  const saved28 = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check("T28", "同じリンクをもう一度開いて「足す」と、二重に入らず「すでにありました」と出る",
+    saved28.length === 3 && (await bodyText(p2)).includes("3件とも、すでにありました"),
+    JSON.stringify(saved28.map((t) => t.text)));
+
+  // T28b 一部だけ新しいリンク・「元に戻す」で足した分だけ消える
+  await page.evaluate((k) => {
+    const list = JSON.parse(localStorage.getItem(k));
+    localStorage.setItem(k, JSON.stringify([{ id: "t-e", text: "新しい用事", done: false, createdAt: 5 }, ...list]));
+  }, KEY);
+  await open();
+  await page.evaluate(() => {
+    Clipboard.prototype.writeText = async function (t) { window.__copied = t; };
+  });
+  await clickByText("📲 ほかの端末に移す");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "リンクをコピー" && !b.disabled));
+  await clickByText("リンクをコピー");
+  await sleep(200);
+  const link2 = await page.evaluate(() => window.__copied);
+  await p2.goto(link2, { waitUntil: "networkidle0" }); // 開いたままのタブで # だけが変わる（読み直しなし）
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await clickByText("いまのリストに足す", p2);
+  await sleep(200);
+  const toast28b = (await bodyText(p2)).includes("1件を追加しました（3件はすでにありました）");
+  const count28b = (await texts(p2)).length;
+  await clickByText("元に戻す", p2);
+  await sleep(200);
+  check("T28b", "一部だけ新しいリンクは新しい分だけ足し、「元に戻す」で足した分だけ消える",
+    toast28b && count28b === 4 && (await texts(p2)).length === 3 && !(await texts(p2)).includes("新しい用事"));
+
+  // T29 途中で切れたリンク・壊れたリンクでも止まらず知らせる
+  const cut = link.slice(0, link.length - 12);
+  await p2.goto(cut, { waitUntil: "networkidle0" });
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンク"));
+  await sleep(200);
+  const t29a = await bodyText(p2);
+  await clickByText("閉じる", p2);
+  await sleep(100);
+  await p2.goto(`${BASE}/#move=これは壊れています`, { waitUntil: "networkidle0" });
+  await sleep(300);
+  const t29b = await bodyText(p2);
+  check("T29", "途中で切ったリンク・壊れたリンクを開くと、止まらず「読めませんでした → 〜」が出る",
+    t29a.includes("移すリンクが読めませんでした → 元の端末でもう一度リンクを作り")
+      && t29b.includes("移すリンクが読めませんでした →") && (await texts(p2)).length === 3,
+    JSON.stringify({ cutLen: cut.length }));
+
+  // 移すリンクをブラウザの中で作る（テスト用：同じ番号が2回入ったリンクなど、手で作った中身にする）
+  const packLink = (pg, items) => pg.evaluate((items) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ v: 2, items }));
+    const b64 = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `${location.origin}/#move=${b64}`;
+  }, items);
+
+  // T29b レビューの指摘：同じ番号が2回・空の番号が入ったリンクでも、同じ番号のやることは1件だけ
+  await p2.evaluate((k) => localStorage.setItem(k, "[]"), KEY);
+  await p2.goto(BASE, { waitUntil: "networkidle0" }); // 空の一覧で開き直す（同じタブの書き換えは storage イベントが来ない）
+  const dupLink = await packLink(p2, [{ i: "x", t: "A" }, { i: "x", t: "B" }, { i: "", t: "空の番号" }]);
+  await p2.goto(dupLink, { waitUntil: "networkidle0" });
+  await p2.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await clickByText("いまのリストに足す", p2);
+  await sleep(200);
+  const saved29b = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check("T29b", "同じ番号が2回・空の番号が入ったリンクでも、足すのは番号のある最初の1件だけ",
+    saved29b.length === 1 && saved29b[0].id === "x" && saved29b[0].text === "A", JSON.stringify(saved29b));
+
+  // T29d レビューの指摘：開いたままのタブにリンク A → すぐ B を貼っても、B の中身が出る
+  const linkA = await packLink(p2, [{ i: "a1", t: "Aの1" }, { i: "a2", t: "Aの2" }]);
+  const linkB = await packLink(p2, [{ i: "b1", t: "Bの1" }]);
+  await p2.evaluate((a, b) => {
+    location.hash = new URL(a).hash;
+    location.hash = new URL(b).hash;
+  }, linkA, linkB);
+  await sleep(500);
+  const t29d = await bodyText(p2);
+  check("T29d", "リンクを続けて貼ったら、あとのリンクの中身だけが出る",
+    t29d.includes("移すリンクから 1件") && t29d.includes("Bの1") && !t29d.includes("Aの1"));
+  await clickByText("やめる", p2);
+
+  // T29c 縮めない形に変えたので、CompressionStream の無い古いブラウザでも開いて足せる
+  const old = await other.newPage();
+  await old.evaluateOnNewDocument(() => {
+    delete window.CompressionStream;
+    delete window.DecompressionStream;
+  });
+  await old.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await old.goto(link, { waitUntil: "networkidle0" });
+  await old.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  const t29c = await bodyText(old);
+  await clickByText("やめる", old);
+
+  // T29e レビュー2回目：枠が出ているときに、戻るボタンなどで移すリンクでない URL になったら枠を閉じる
+  await old.goto(link, { waitUntil: "networkidle0" });
+  await old.waitForFunction(() => document.body.innerText.includes("移すリンクから"));
+  await old.evaluate(() => { location.hash = "#top"; });
+  await sleep(300);
+  const t29e = !(await bodyText(old)).includes("移すリンクから");
+
+  // T29f レビュー2回目：コピーの機能が無いページ（https でない など）では、手でコピーする欄を出す
+  await old.evaluate((k) => localStorage.setItem(k, JSON.stringify(
+    Array.from({ length: 40 }, (_, n) => ({ id: `long-${n}`, text: "あ".repeat(100), done: false, createdAt: n })),
+  )), KEY);
+  await old.goto(BASE, { waitUntil: "networkidle0" });
+  await old.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: undefined }); });
+  await clickByText("📲 ほかの端末に移す", old);
+  await sleep(200);
+  await clickByText("リンクをコピー", old);
+  await sleep(200);
+  const t29f = await old.evaluate(() => ({
+    box: Boolean(document.querySelector('textarea[aria-label="移すリンク"]')),
+    msg: document.body.innerText.includes("コピーできませんでした →"),
+    long: document.body.innerText.includes("リンクが長くなっています"),
+  }));
+  check("T29c", "古いブラウザでも開いて読める・移すリンクでなくなったら枠を閉じる・コピーが無ければ手でコピーする欄・長いリンクは知らせる",
+    t29c.includes("移すリンクから 3件") && t29e && t29f.box && t29f.msg && t29f.long, JSON.stringify({ t29e, t29f }));
+  await old.close();
+
+  await other.close();
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);
   results.push({ ok: false });

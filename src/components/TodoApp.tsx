@@ -28,6 +28,8 @@ import {
   type DueTone,
   type Repeat,
 } from "@/lib/dates";
+import { isLineBrowser, isTransferHash, readTransferHash } from "@/lib/transfer";
+import TransferPanel from "@/components/TransferPanel";
 
 // ===== 設定 =====
 const CHECK_SHOW_MS = 500; // ☑ を見せてから一覧を動かすまでの時間
@@ -48,6 +50,9 @@ const DUE_STYLE: Record<DueTone, string> = {
   soon: "text-amber-800",
   later: "text-slate-600",
 };
+
+// 移すリンクを開いたときの状態（読めた中身、または読めなかった）
+type Incoming = { items: Todo[] } | "broken";
 
 // 画面の下に出すお知らせ。undo があれば「元に戻す」ボタンを付ける
 type Toast = { id: number; message: string; undo?: () => void };
@@ -79,6 +84,8 @@ export default function TodoApp() {
   const [editDueIncomplete, setEditDueIncomplete] = useState(false);
   const [editRepeat, setEditRepeat] = useState<Repeat | "">("");
   const [toast, setToast] = useState<Toast | null>(null);
+  const [incoming, setIncoming] = useState<Incoming | null>(null); // 移すリンクから読んだもの
+  const [inLine] = useState(() => isLineBrowser(navigator.userAgent)); // LINE の中のブラウザか
 
   const inputRef = useRef<HTMLInputElement>(null);
   // 入れかけの日付は値が「空」なので、消すときは欄を直接空にする
@@ -102,6 +109,52 @@ export default function TodoApp() {
     toastSeq.current += 1;
     setToast({ id: toastSeq.current, message, undo });
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+  }
+
+  // 移すリンク（URL の #move=…）で開いたら、中身を読んで「足しますか？」を出す。
+  // 開いたままのタブにリンクを貼ったとき（# のうしろだけが変わる）も拾う
+  useEffect(() => {
+    function readHash() {
+      // 移すリンクでなくなったら（戻るボタンなど）枠を閉じる。読むのはすぐ終わる
+      if (!isTransferHash(location.hash)) {
+        setIncoming(null);
+        return;
+      }
+      const items = readTransferHash(location.hash);
+      setIncoming(items ? { items } : "broken");
+    }
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, []);
+
+  // 移すリンクを読み終えたら、URL から # のうしろを消す（開き直しても二重に読まない）
+  function closeIncoming() {
+    history.replaceState(null, "", location.pathname);
+    setIncoming(null);
+  }
+
+  // 移すリンクの中身を、いまのリストに足す。同じもの（同じ番号）がある分は足さない
+  function addIncoming(items: Todo[]) {
+    const have = new Set(todosRef.current.map((t) => t.id));
+    const added = items.filter((t) => !have.has(t.id));
+    const skipped = items.length - added.length;
+    if (added.length > 0) commit([...added, ...todosRef.current]);
+    closeIncoming();
+    setFilter("active");
+    if (added.length === 0) {
+      showToast(`${skipped}件とも、すでにありました`);
+      return;
+    }
+    const addedIds = new Set(added.map((t) => t.id));
+    showToast(`${added.length}件を追加しました${skipped ? `（${skipped}件はすでにありました）` : ""}`, () => {
+      commit(
+        todosRef.current.filter(
+          (t) => !addedIds.has(t.id) && !(t.fromId && addedIds.has(t.fromId) && !t.done && !t.edited),
+        ),
+      );
+      setToast(null);
+    });
   }
 
   // 別のタブで変更されたら、この画面にも自動で反映する（読み直しボタンを押さなくてよい）
@@ -272,6 +325,11 @@ export default function TodoApp() {
 
   return (
     <div>
+      {/* 移すリンクで開いたとき：中身を見せて、足すかどうかを聞く（勝手に足さない） */}
+      {incoming && (
+        <IncomingBanner incoming={incoming} inLine={inLine} onAdd={addIncoming} onClose={closeIncoming} />
+      )}
+
       {/* 保存できない・読めなかったときのお知らせ */}
       {warning && (
         <div
@@ -564,8 +622,10 @@ export default function TodoApp() {
         </ul>
       )}
 
+      <TransferPanel todos={todos} onCopied={(message) => showToast(message)} />
+
       <p className="mt-6 text-sm text-slate-600">
-        文字を押すと直せます。データはこの端末のブラウザに自動で保存されます（ほかの端末とは共有されません）。
+        文字を押すと直せます。データはこの端末のブラウザに自動で保存されます（ほかの端末とは共有されません。移すときは「📲 ほかの端末に移す」から）。
       </p>
 
       {/* お知らせ（画面の下）。読み上げソフトにも伝わるよう aria-live にする */}
@@ -588,6 +648,74 @@ export default function TodoApp() {
             )}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// 移すリンクで開いたときに一番上に出す枠
+function IncomingBanner({
+  incoming,
+  inLine,
+  onAdd,
+  onClose,
+}: {
+  incoming: Incoming;
+  inLine: boolean;
+  onAdd: (items: Todo[]) => void;
+  onClose: () => void;
+}) {
+  const box = "mb-4 rounded-lg border-2 p-3 text-base";
+  if (incoming === "broken") {
+    return (
+      <div role="alert" className={`${box} border-amber-500 bg-amber-50`}>
+        <p>
+          ⚠️ 移すリンクが読めませんでした → 元の端末でもう一度リンクを作り、最後までコピーされているか確かめてください。
+        </p>
+        <button type="button" onClick={onClose} className="mt-2 min-h-11 rounded-md px-3 font-bold underline">
+          閉じる
+        </button>
+      </div>
+    );
+  }
+  const { items } = incoming;
+  return (
+    <div role="alert" className={`${box} border-blue-600 bg-blue-50`}>
+      {inLine && (
+        <p className="mb-2 font-bold text-red-700">
+          LINE の中で開いています。ここに足しても、いつものブラウザには入りません → 右上のメニューから「ブラウザで開く」を選んでください。
+        </p>
+      )}
+      {items.length === 0 ? (
+        <p>移すリンクに、未完了のやることは入っていませんでした。</p>
+      ) : (
+        <>
+          <p className="font-bold">📲 移すリンクから {items.length}件 のやることを読み込みます</p>
+          <ul className="mt-1 list-disc pl-6">
+            {items.slice(0, 3).map((t) => (
+              <li key={t.id} className="[overflow-wrap:anywhere]">
+                {t.text}
+                {t.due && <span className="ml-2 text-slate-600">📅 {formatDue(t.due)}</span>}
+                {t.repeat && <span className="ml-2 inline-block whitespace-nowrap text-slate-600">🔁 {REPEAT_LABELS[t.repeat]}</span>}
+              </li>
+            ))}
+          </ul>
+          {items.length > 3 && <p className="text-slate-600">ほか {items.length - 3}件</p>}
+        </>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onAdd(items)}
+            className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white"
+          >
+            いまのリストに足す
+          </button>
+        )}
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 underline">
+          {items.length > 0 ? "やめる" : "閉じる"}
+        </button>
       </div>
     </div>
   );
