@@ -231,10 +231,18 @@ export default function TodoApp() {
     }
     // 直す前の文・締め切り・くり返しを覚えておき、「元に戻す」ではこの3つだけを戻す
     const before = { text: target.text, due: target.due, repeat: target.repeat, repeatDay: target.repeatDay };
+    const wasEdited = target.edited; // 「元に戻す」では、編集したしるしも前のままに戻す
     // edited：編集したしるし（くり返しの次の回を、元の「未完了に戻す」で消さないため）
     commit(todosRef.current.map((t) => (t.id === target.id ? withFields({ ...t, edited: true }, after) : t)));
     showToast(`「${value}」に直しました`, () => {
-      commit(todosRef.current.map((t) => (t.id === target.id ? withFields(t, before) : t)));
+      commit(
+        todosRef.current.map((t) => {
+          if (t.id !== target.id) return t;
+          const back = withFields(t, before);
+          if (!wasEdited) delete back.edited;
+          return back;
+        }),
+      );
       setToast(null);
     });
   }
@@ -604,22 +612,19 @@ function withFields(
 // - 完了にしたとき：その1件から作った次の回（fromId が同じもの）がまだ無ければ1件作る
 //   （完了 → 未完了 → 完了 でも二重にならない。9999年を超えるなど日付が作れなければ作らない）
 // - 未完了に戻したとき：作った次の回が、まだ誰も手を付けていなければ消す
-//   （未完了で、文・くり返しが元と同じで、一度も編集していない）
+//   （次の回が未完了で、一度も編集していない。元の1件をあとで直していても同じ）
 function setDone(todos: Todo[], id: string, done: boolean, today: string): { list: Todo[]; next: Todo | null } {
   const target = todos.find((t) => t.id === id);
   if (!target) return { list: todos, next: null };
   const list = todos.map((t) => (t.id === id ? { ...t, done } : t));
-  if (!target.repeat || !target.due) return { list, next: null };
   if (done) {
-    if (list.some((t) => t.fromId === id)) return { list, next: null };
+    if (!target.repeat || !target.due || list.some((t) => t.fromId === id)) return { list, next: null };
     const due = nextDue(target.due, target.repeat, today, target.repeatDay);
     if (!due) return { list, next: null };
     const next = { ...createTodo(target.text, due, target.repeat, target.repeatDay), fromId: id };
     return { list: [next, ...list], next };
   }
-  const untouched = (t: Todo) =>
-    t.fromId === id && !t.done && t.text === target.text && t.repeat === target.repeat && !t.edited;
-  return { list: list.filter((t) => !untouched(t)), next: null };
+  return { list: list.filter((t) => !(t.fromId === id && !t.done && !t.edited)), next: null };
 }
 
 // くり返しを選ぶ欄

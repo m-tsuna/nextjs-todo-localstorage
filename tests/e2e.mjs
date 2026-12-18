@@ -463,6 +463,48 @@ try {
     kept26d.length === 2 && JSON.stringify(r26d) === JSON.stringify(["毎週の用事（燃える）"]),
     JSON.stringify({ kept26d, r26d }));
 
+  // T26e 3回目のレビューの指摘：完了したあと元の1件を直してから ☐ で戻しても、手つかずの次の回は消える
+  //      ・次の回を直して「元に戻す」で戻したものは、手つかずとして扱う
+  await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
+    { id: "e-1", text: "水やり", done: false, createdAt: 1, due, repeat: "daily" },
+  ])), KEY, dayKey(0));
+  await open();
+  await page.click('button[aria-label="「水やり」を完了にする"]');
+  await sleep(800);
+  await tab("完了");
+  await sleep(100);
+  await page.click('button[aria-label="「水やり」を直す"]');
+  await page.$eval('input[aria-label="やることを直す"]', (i) => i.select());
+  await page.type('input[aria-label="やることを直す"]', "水やり（ベランダ）");
+  await page.keyboard.press("Enter");
+  await sleep(100);
+  await page.click("main li button[role=checkbox]");
+  await sleep(800);
+  await tab("未完了");
+  await sleep(100);
+  const r26e1 = (await rows()).map((r) => r.text);
+  // 次の回（あした）を作り、その文を直して「元に戻す」→ 元を ☐ で戻す
+  await page.click('button[aria-label="「水やり（ベランダ）」を完了にする"]');
+  await sleep(800);
+  await page.click('button[aria-label="「水やり（ベランダ）」を直す"]');
+  await page.$eval('input[aria-label="やることを直す"]', (i) => i.select());
+  await page.type('input[aria-label="やることを直す"]', "一時的に直す");
+  await page.keyboard.press("Enter");
+  await sleep(100);
+  await clickByText("元に戻す");
+  await sleep(100);
+  await tab("完了");
+  await sleep(100);
+  await page.click("main li button[role=checkbox]");
+  await sleep(800);
+  await tab("未完了");
+  await sleep(100);
+  const r26e2 = (await rows()).map((r) => r.text);
+  check("T26e", "元の1件を直してから戻しても、手つかずの次の回は消える・直して元に戻した次の回も手つかず扱い",
+    JSON.stringify(r26e1) === JSON.stringify(["水やり（ベランダ）"])
+      && JSON.stringify(r26e2) === JSON.stringify(["水やり（ベランダ）"]),
+    JSON.stringify({ r26e1, r26e2 }));
+
   // T26c レビューの指摘：次の回を直してから元の「元に戻す」を押しても、直した次の回は消えない
   await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
     { id: "d-1", text: "毎日の用事", done: false, createdAt: 1, due, repeat: "daily" },
