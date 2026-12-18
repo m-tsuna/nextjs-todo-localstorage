@@ -408,6 +408,78 @@ try {
   await sleep(100);
   check("T24b", "編集でくり返しを変えられ、元に戻すと前のくり返しに戻る",
     toMonthly && (await rows())[0].due.includes("🔁 毎週"));
+
+  // T26b レビューの指摘：完了 → （お知らせが消えたあと）完了タブで未完了に戻す → また完了 でも二重にならない
+  await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
+    { id: "w-1", text: "毎週の用事", done: false, createdAt: 1, due, repeat: "weekly" },
+  ])), KEY, dayKey(0));
+  await open();
+  await page.click('button[aria-label="「毎週の用事」を完了にする"]');
+  await sleep(800);
+  await tab("完了");
+  await sleep(100);
+  await page.click("main li button[role=checkbox]"); // 完了タブの1件を未完了に戻す
+  await sleep(800);
+  await tab("未完了");
+  await sleep(100);
+  await page.evaluate(() => document.querySelectorAll("main li button[role=checkbox]")[0].click()); // 近い順で一番上＝今日の分
+  await sleep(800);
+  const r26b = await rows();
+  check("T26b", "完了 → 未完了に戻す → また完了 でも、次の回は1件だけ",
+    r26b.length === 1 && r26b[0].due.includes("あと7日"), JSON.stringify(r26b));
+
+  // T26c レビューの指摘：次の回を直してから元の「元に戻す」を押しても、直した次の回は消えない
+  await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
+    { id: "d-1", text: "毎日の用事", done: false, createdAt: 1, due, repeat: "daily" },
+  ])), KEY, dayKey(0));
+  await open();
+  await page.click('button[aria-label="「毎日の用事」を完了にする"]');
+  await sleep(800);
+  const undoWhileEditing = await page.evaluate(() => {
+    // お知らせの「元に戻す」を先に覚えておき、次の回の文を直したあとで押す
+    window.__undo = [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "元に戻す");
+    return Boolean(window.__undo);
+  });
+  // 別のタブで次の回の文を直したことにする（localStorage を書き換えて storage イベントで反映）
+  const page3 = await browser.newPage();
+  await open(page3);
+  await page3.click('button[aria-label="「毎日の用事」を直す"]');
+  await page3.$eval('input[aria-label="やることを直す"]', (i) => i.select());
+  await page3.type('input[aria-label="やることを直す"]', "毎日の用事（直した）");
+  await page3.keyboard.press("Enter");
+  await sleep(200);
+  await page3.close();
+  await page.bringToFront();
+  await sleep(300);
+  await page.evaluate(() => window.__undo?.click());
+  await sleep(200);
+  const r26c = (await rows()).map((r) => r.text);
+  check("T26c", "次の回を直したあとで元に戻しても、直した次の回は残り、元の完了だけが戻る",
+    undoWhileEditing && r26c.includes("毎日の用事（直した）") && r26c.includes("毎日の用事") && r26c.length === 2,
+    JSON.stringify(r26c));
+
+  // T25b レビューの指摘：毎月の31日は、2月の末日（2/28）になったあとも次は 3/31 に戻る
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([
+    { id: "m-1", text: "月末の支払い", done: false, createdAt: 1, due: "2030-02-28", repeat: "monthly", repeatDay: 31 },
+  ])), KEY);
+  await open();
+  await page.click('button[aria-label="「月末の支払い」を完了にする"]');
+  await sleep(800);
+  const firstNext = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)).find((t) => !t.done), KEY);
+  check("T25b", "毎月31日の次の回は「もともとの日」を引き継ぐ（短い月のあとも31日に戻せる）",
+    firstNext.due === "2030-03-31" && firstNext.repeatDay === 31, JSON.stringify(firstNext));
+
+  // T25c レビューの指摘：9999/12/31 の毎日を完了にしても、保存できない日付の次の回は作らない
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([
+    { id: "y-1", text: "遠い未来", done: false, createdAt: 1, due: "9999-12-31", repeat: "daily" },
+  ])), KEY);
+  await open();
+  await page.click('button[aria-label="「遠い未来」を完了にする"]');
+  await sleep(800);
+  const saved25c = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check("T25c", "9999年を超える次の回は作らず、お知らせにも「次は」を出さない",
+    saved25c.length === 1 && saved25c[0].done && !(await bodyText()).includes("次は"),
+    JSON.stringify(saved25c));
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);
   results.push({ ok: false });

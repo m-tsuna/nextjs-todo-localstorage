@@ -83,8 +83,9 @@ export function isRepeat(value: unknown): value is Repeat {
 }
 
 // 日付に n 回分のくり返しを足す。毎月で次の月に無い日（31日など）は、その月の最後の日にする
-export function addRepeat(key: string, repeat: Repeat, n: number): string {
-  const { year, month, day } = parseKey(key);
+// day：毎月のときに使う「もともとの日」。2/28 に縮んだあとも 3/31 に戻せるよう、最初の日付の日を渡す
+export function addRepeat(key: string, repeat: Repeat, n: number, day = parseKey(key).day): string {
+  const { year, month } = parseKey(key);
   if (repeat === "monthly") {
     const total = month - 1 + n; // 0 から数えた月
     const y = year + Math.floor(total / 12);
@@ -92,18 +93,24 @@ export function addRepeat(key: string, repeat: Repeat, n: number): string {
     const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate(); // 次の月の0日＝その月の最後の日
     return toKey(y, m, Math.min(day, lastDay));
   }
-  const d = new Date(Date.UTC(year, month - 1, day + (repeat === "daily" ? n : 7 * n)));
+  const d = new Date(Date.UTC(year, month - 1, parseKey(key).day + (repeat === "daily" ? n : 7 * n)));
   return toKey(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
 // 次の回の締め切り：今の締め切りに1回分ずつ足して、今日より後になる最初の日
 // （遅れて完了しても、過去の日付の分がたまらない）
-export function nextDue(due: string, repeat: Repeat, today: string): string {
+// 9999年を超えるなど、正しい日付にならないときは null（次の回は作らない）
+export function nextDue(due: string, repeat: Repeat, today: string, day?: number): string | null {
   let n = 1;
-  let next = addRepeat(due, repeat, n);
+  let next = addRepeat(due, repeat, n, day);
   while (daysBetween(today, next) <= 0) {
     n += 1;
-    next = addRepeat(due, repeat, n);
+    next = addRepeat(due, repeat, n, day);
   }
-  return next;
+  return isDateKey(next) ? next : null;
+}
+
+// 毎月のときに覚えておく「もともとの日」（1〜31）かを確かめる
+export function isRepeatDay(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 31;
 }

@@ -22,6 +22,7 @@ import {
   isDateKey,
   isRepeat,
   nextDue,
+  parseKey,
   sortByDue,
   todayKey,
   type DueTone,
@@ -177,19 +178,29 @@ export default function TodoApp() {
       const nextDone = !current.done;
       const updated = todosRef.current.map((t) => (t.id === todo.id ? { ...t, done: nextDone } : t));
       // くり返しのものを完了にしたら、次の回を1件作って一番上に入れる
-      const nextTodo =
+      const due =
         nextDone && current.repeat && current.due
-          ? createTodo(current.text, nextDue(current.due, current.repeat, todayKey()), current.repeat)
-          : null;
+          ? nextDue(current.due, current.repeat, todayKey(), current.repeatDay)
+          : null; // 9999年を超えるなど、正しい日付にならなければ作らない
+      // 同じ文・くり返し・日付の未完了がすでにあれば作らない（完了 → 未完了 → 完了での二重を防ぐ）
+      const already =
+        due && updated.some((t) => !t.done && t.text === current.text && t.repeat === current.repeat && t.due === due);
+      const nextTodo =
+        due && current.repeat && !already ? createTodo(current.text, due, current.repeat, current.repeatDay) : null;
       commit(nextTodo ? [nextTodo, ...updated] : updated);
       const message = nextDone
-        ? `「${current.text}」を完了にしました${nextTodo?.due ? `。次は ${formatDue(nextTodo.due)}` : ""}`
+        ? `「${current.text}」を完了にしました${due ? `。次は ${formatDue(due)}` : ""}`
         : `「${current.text}」を未完了に戻しました`;
       showToast(message, () => {
-        // この行の「完了」だけを元に戻し、作った次の回を消す（ほかの行の変更は消さない）
+        // この行の「完了」だけを元に戻す（ほかの行の変更は消さない）。
+        // 作った次の回は、作ったときのまま（未完了・文と日付が同じ）なら消す。直したり完了にしたりしていれば残す
         commit(
           todosRef.current
-            .filter((t) => t.id !== nextTodo?.id)
+            .filter(
+              (t) =>
+                !(nextTodo && t.id === nextTodo.id && !t.done && t.text === nextTodo.text
+                  && t.due === nextTodo.due && t.repeat === nextTodo.repeat),
+            )
             .map((t) => (t.id === todo.id ? { ...t, done: !nextDone } : t)),
         );
         setToast(null);
@@ -232,12 +243,15 @@ export default function TodoApp() {
       text: value,
       due: editDue || (editRepeat ? today : undefined), // くり返しに日付が無ければ今日から
       repeat: editRepeat || undefined,
+      // 毎月の「もともとの日」は、日付もくり返しも変えていなければそのまま（変えたら新しい日付の日にする）
+      repeatDay: undefined as number | undefined,
     };
+    if (after.due === target.due && after.repeat === target.repeat) after.repeatDay = target.repeatDay;
     if (after.text === target.text && after.due === target.due && after.repeat === target.repeat) {
       return; // 変わっていなければ何もしない
     }
     // 直す前の文・締め切り・くり返しを覚えておき、「元に戻す」ではこの3つだけを戻す
-    const before = { text: target.text, due: target.due, repeat: target.repeat };
+    const before = { text: target.text, due: target.due, repeat: target.repeat, repeatDay: target.repeatDay };
     commit(todosRef.current.map((t) => (t.id === target.id ? withFields(t, after) : t)));
     showToast(`「${value}」に直しました`, () => {
       commit(todosRef.current.map((t) => (t.id === target.id ? withFields(t, before) : t)));
@@ -596,13 +610,15 @@ export default function TodoApp() {
 // 文・締め切り・くり返しを入れ替えた1件を作る（無いものは項目ごと消す）
 function withFields(
   todo: Todo,
-  fields: { text: string; due: string | undefined; repeat: Repeat | undefined },
+  fields: { text: string; due: string | undefined; repeat: Repeat | undefined; repeatDay: number | undefined },
 ): Todo {
   const next: Todo = { ...todo, text: fields.text };
   if (fields.due) next.due = fields.due;
   else delete next.due;
   if (fields.due && fields.repeat) next.repeat = fields.repeat;
   else delete next.repeat;
+  if (fields.due && fields.repeat === "monthly") next.repeatDay = fields.repeatDay ?? parseKey(fields.due).day;
+  else delete next.repeatDay;
   return next;
 }
 

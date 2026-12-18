@@ -1,7 +1,7 @@
 // やることの一覧を、ブラウザの localStorage（ブラウザの中にある小さな保存場所）に
 // 読み書きする処理をまとめたファイルです。
 
-import { isDateKey, isRepeat, type Repeat } from "./dates";
+import { isDateKey, isRepeat, isRepeatDay, parseKey, type Repeat } from "./dates";
 
 // ===== 設定 =====
 // 保存するときの名前（キー）。形を変えたときは v2 などにして、古いデータと混ざらないようにする
@@ -19,6 +19,7 @@ export type Todo = {
   createdAt: number; // 追加した日時（ミリ秒）
   due?: string; // 締め切り日 "YYYY-MM-DD"（無くてもよい。前の版のデータには無い）
   repeat?: Repeat; // くり返し（締め切り日から数えるので、締め切りがあるときだけ）
+  repeatDay?: number; // 毎月のときの「もともとの日」（31日 → 2/28 → 3/31 と戻すため）
 };
 
 // 読み込みの結果。読めなかったときは、利用者に知らせるための文を付ける
@@ -41,6 +42,9 @@ function dropBadDue(todo: Todo): Todo {
   const fixed = { ...todo };
   if (fixed.due !== undefined && !isDateKey(fixed.due)) delete fixed.due;
   if (fixed.repeat !== undefined && (!isRepeat(fixed.repeat) || !fixed.due)) delete fixed.repeat;
+  if (fixed.repeatDay !== undefined && (!isRepeatDay(fixed.repeatDay) || fixed.repeat !== "monthly")) {
+    delete fixed.repeatDay;
+  }
   return fixed;
 }
 
@@ -98,10 +102,12 @@ export function saveTodos(todos: Todo[]): string | null {
 }
 
 // 新しいやることを1件作る
-export function createTodo(text: string, due?: string, repeat?: Repeat): Todo {
+// repeatDay は次の回を作るときだけ渡す（渡さなければ締め切りの日にする）
+export function createTodo(text: string, due?: string, repeat?: Repeat, repeatDay?: number): Todo {
   const todo: Todo = { id: newId(), text, done: false, createdAt: Date.now() };
   if (due) todo.due = due;
   if (due && repeat) todo.repeat = repeat;
+  if (due && repeat === "monthly") todo.repeatDay = repeatDay ?? parseKey(due).day;
   return todo;
 }
 

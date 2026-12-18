@@ -25,3 +25,15 @@ test("日付の確かめ：5けたの年・1900年より前・ない日は弾く
   assert.equal(isDateKey("20266-12-25"), false);
   assert.equal(isDateKey("2028-02-29"), true);
 });
+
+test("レビューの指摘：毎月の31日は 2/28 に縮んでも次は 3/31 に戻る", () => {
+  const feb = nextDue("2027-01-31", "monthly", "2027-01-31", 31);
+  assert.equal(feb, "2027-02-28");
+  assert.equal(nextDue(feb, "monthly", feb, 31), "2027-03-31");
+  assert.equal(nextDue("2027-03-31", "monthly", "2027-03-31", 31), "2027-04-30");
+});
+
+test("レビューの指摘：9999年を超える次の回は作らない（null）", () => {
+  assert.equal(nextDue("9999-12-31", "daily", "9999-12-31"), null);
+  assert.equal(nextDue("9999-12-20", "weekly", "9999-12-20"), "9999-12-27"); // 9999年の中なら作る
+});
