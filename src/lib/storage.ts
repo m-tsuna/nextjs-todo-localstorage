@@ -40,8 +40,11 @@ function isTodo(value: unknown): value is Todo {
 }
 
 // 締め切り・くり返しが正しくなければ、その項目だけを外す（くり返しは締め切りが無いと数えられない）
-function dropBadDue(todo: Todo): Todo {
+// 移すリンクを読むときも同じ確かめ方を使う
+export function cleanTodo(todo: Todo): Todo {
   const fixed = { ...todo };
+  // 中身が undefined の項目は、保存したときに消えるだけなので先に外す
+  for (const key of Object.keys(fixed) as (keyof Todo)[]) if (fixed[key] === undefined) delete fixed[key];
   if (fixed.due !== undefined && !isDateKey(fixed.due)) delete fixed.due;
   if (fixed.repeat !== undefined && (!isRepeat(fixed.repeat) || !fixed.due)) delete fixed.repeat;
   if (fixed.repeatDay !== undefined && (!isRepeatDay(fixed.repeatDay) || fixed.repeat !== "monthly")) {
@@ -71,7 +74,7 @@ export function loadTodos(): LoadResult {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) throw new Error("一覧の形ではありません");
     // 締め切りだけが壊れているときは、締め切りを外してやること自体は残す（丸ごと消さない）
-    const todos = parsed.filter(isTodo).map(dropBadDue);
+    const todos = parsed.filter(isTodo).map(cleanTodo);
     const skipped = parsed.length - todos.length;
     return {
       todos,
