@@ -1,6 +1,8 @@
 // やることの一覧を、ブラウザの localStorage（ブラウザの中にある小さな保存場所）に
 // 読み書きする処理をまとめたファイルです。
 
+import { isDateKey } from "./dates";
+
 // ===== 設定 =====
 // 保存するときの名前（キー）。形を変えたときは v2 などにして、古いデータと混ざらないようにする
 export const STORAGE_KEY = "todo-app:v1";
@@ -15,6 +17,7 @@ export type Todo = {
   text: string; // やることの文
   done: boolean; // 完了したら true
   createdAt: number; // 追加した日時（ミリ秒）
+  due?: string; // 締め切り日 "YYYY-MM-DD"（無くてもよい。前の版のデータには無い）
 };
 
 // 読み込みの結果。読めなかったときは、利用者に知らせるための文を付ける
@@ -28,7 +31,8 @@ function isTodo(value: unknown): value is Todo {
     typeof v.id === "string" &&
     typeof v.text === "string" &&
     typeof v.done === "boolean" &&
-    typeof v.createdAt === "number"
+    typeof v.createdAt === "number" &&
+    (v.due === undefined || isDateKey(v.due))
   );
 }
 
@@ -85,8 +89,10 @@ export function saveTodos(todos: Todo[]): string | null {
 }
 
 // 新しいやることを1件作る
-export function createTodo(text: string): Todo {
-  return { id: newId(), text, done: false, createdAt: Date.now() };
+export function createTodo(text: string, due?: string): Todo {
+  const todo: Todo = { id: newId(), text, done: false, createdAt: Date.now() };
+  if (due) todo.due = due;
+  return todo;
 }
 
 // 新しい番号を作る（crypto.randomUUID が無い古いブラウザでも動くように）
