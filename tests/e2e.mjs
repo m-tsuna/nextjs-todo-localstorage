@@ -351,17 +351,30 @@ try {
     return `${m}/${d}（${"日月火水木金土"[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
   };
 
-  // T22b 日付が空のままくり返しを選ぶと、日付に今日が入る
+  // T22b くり返しは締め切りを入れてから選べる・日付を（キーで）消すと、くり返しも外れる
+  const repeatOff = await page.$eval("#new-repeat", (sel) => sel.disabled);
+  const hint = (await bodyText()).includes("締め切りを入れると選べます");
+  await setDate("#new-due", dayKey(0));
   await page.select("#new-repeat", "weekly");
+  await setDate("#new-due", ""); // Backspace や日付ピッカーの「削除」と同じ（値が空になる）
   await sleep(100);
-  const filledToday = await page.$eval("#new-due", (i) => i.value);
+  const clearedRepeat = await page.$eval("#new-repeat", (sel) => ({ value: sel.value, disabled: sel.disabled }));
+  await add("日付なしのメモ");
+  await sleep(100);
+  const saved22b = await page.evaluate((k) => JSON.parse(localStorage.getItem(k))[0], KEY);
+  await setDate("#new-due", dayKey(0));
+  await page.select("#new-repeat", "weekly");
   await add("ゴミ出し");
   await sleep(100);
   const r22b = (await rows())[0];
-  check("T22b", "日付が空のままくり返しを選ぶと今日が入り、一覧に 🔁 毎週 が出る",
-    filledToday === dayKey(0) && r22b.due.includes("今日まで") && r22b.due.includes("🔁 毎週")
-      && (await page.$eval("#new-repeat", (s) => s.value)) === "",
-    JSON.stringify({ filledToday, r22b }));
+  check("T22b", "くり返しは締め切りを入れてから選べる・日付を消すとくり返しも外れ、日付なしで保存される・一覧に 🔁 毎週",
+    repeatOff && hint && clearedRepeat.value === "" && clearedRepeat.disabled
+      && saved22b.text === "日付なしのメモ" && !saved22b.due && !saved22b.repeat
+      && r22b.text === "ゴミ出し" && r22b.due.includes("今日まで") && r22b.due.includes("🔁 毎週")
+      && (await page.$eval("#new-repeat", (sel) => sel.value)) === "",
+    JSON.stringify({ repeatOff, hint, clearedRepeat, saved22b, r22b }));
+  await page.click('button[aria-label="「日付なしのメモ」を削除"]');
+  await sleep(100);
 
   // T23 毎週のものを完了にする → 次の週の分ができ、お知らせに次の日付
   await page.click('button[aria-label="「ゴミ出し」を完了にする"]');
@@ -418,15 +431,37 @@ try {
   await sleep(800);
   await tab("完了");
   await sleep(100);
-  await page.click("main li button[role=checkbox]"); // 完了タブの1件を未完了に戻す
+  await page.click("main li button[role=checkbox]"); // 完了タブの1件を未完了に戻す（お知らせの「元に戻す」ではなく ☐ で）
   await sleep(800);
   await tab("未完了");
   await sleep(100);
+  const afterUncheck = await rows(); // 手を付けていない次の回は消えて、元の1件だけになる
   await page.evaluate(() => document.querySelectorAll("main li button[role=checkbox]")[0].click()); // 近い順で一番上＝今日の分
   await sleep(800);
   const r26b = await rows();
-  check("T26b", "完了 → 未完了に戻す → また完了 でも、次の回は1件だけ",
-    r26b.length === 1 && r26b[0].due.includes("あと7日"), JSON.stringify(r26b));
+  check("T26b", "☐ で未完了に戻すと手つかずの次の回は消え、また完了しても次の回は1件だけ",
+    afterUncheck.length === 1 && afterUncheck[0].due.includes("今日まで")
+      && r26b.length === 1 && r26b[0].due.includes("あと7日"), JSON.stringify({ afterUncheck, r26b }));
+
+  // T26d レビューの指摘：次の回の名前を直してから、元を未完了に戻す → また完了 でも3件目はできない
+  await page.click('button[aria-label="「毎週の用事」を直す"]');
+  await page.$eval('input[aria-label="やることを直す"]', (i) => i.select());
+  await page.type('input[aria-label="やることを直す"]', "毎週の用事（燃える）");
+  await page.keyboard.press("Enter");
+  await sleep(100);
+  await tab("完了");
+  await sleep(100);
+  await page.click("main li button[role=checkbox]");
+  await sleep(800);
+  await tab("未完了");
+  await sleep(100);
+  const kept26d = (await rows()).map((r) => r.text);
+  await page.click('button[aria-label="「毎週の用事」を完了にする"]');
+  await sleep(800);
+  const r26d = (await rows()).map((r) => r.text);
+  check("T26d", "直した次の回は、元を未完了に戻しても残り、また完了しても3件目はできない",
+    kept26d.length === 2 && JSON.stringify(r26d) === JSON.stringify(["毎週の用事（燃える）"]),
+    JSON.stringify({ kept26d, r26d }));
 
   // T26c レビューの指摘：次の回を直してから元の「元に戻す」を押しても、直した次の回は消えない
   await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([

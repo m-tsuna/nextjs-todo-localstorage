@@ -20,6 +20,8 @@ export type Todo = {
   due?: string; // 締め切り日 "YYYY-MM-DD"（無くてもよい。前の版のデータには無い）
   repeat?: Repeat; // くり返し（締め切り日から数えるので、締め切りがあるときだけ）
   repeatDay?: number; // 毎月のときの「もともとの日」（31日 → 2/28 → 3/31 と戻すため）
+  fromId?: string; // くり返しの次の回なら、作るもとになった1件の id（二重に作らないため）
+  edited?: boolean; // 一度でも編集したら true（手を付けた次の回は、元を未完了に戻しても消さない）
 };
 
 // 読み込みの結果。読めなかったときは、利用者に知らせるための文を付ける
@@ -45,6 +47,8 @@ function dropBadDue(todo: Todo): Todo {
   if (fixed.repeatDay !== undefined && (!isRepeatDay(fixed.repeatDay) || fixed.repeat !== "monthly")) {
     delete fixed.repeatDay;
   }
+  if (fixed.fromId !== undefined && typeof fixed.fromId !== "string") delete fixed.fromId;
+  if (fixed.edited !== undefined && fixed.edited !== true) delete fixed.edited;
   return fixed;
 }
 
