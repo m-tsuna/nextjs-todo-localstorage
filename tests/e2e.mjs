@@ -654,7 +654,7 @@ try {
     const r = await pg.evaluate(() => ({
       share: [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "送る（LINE など）"),
       copy: [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "リンクをコピー"),
-      coarse: matchMedia("(pointer: coarse)").matches,
+      coarse: matchMedia("(any-pointer: coarse)").matches,
     }));
     await ctx.close();
     return r;
