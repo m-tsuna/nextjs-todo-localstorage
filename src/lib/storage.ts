@@ -1,7 +1,7 @@
 // やることの一覧を、ブラウザの localStorage（ブラウザの中にある小さな保存場所）に
 // 読み書きする処理をまとめたファイルです。
 
-import { isDateKey } from "./dates";
+import { isDateKey, isRepeat, type Repeat } from "./dates";
 
 // ===== 設定 =====
 // 保存するときの名前（キー）。形を変えたときは v2 などにして、古いデータと混ざらないようにする
@@ -18,6 +18,7 @@ export type Todo = {
   done: boolean; // 完了したら true
   createdAt: number; // 追加した日時（ミリ秒）
   due?: string; // 締め切り日 "YYYY-MM-DD"（無くてもよい。前の版のデータには無い）
+  repeat?: Repeat; // くり返し（締め切り日から数えるので、締め切りがあるときだけ）
 };
 
 // 読み込みの結果。読めなかったときは、利用者に知らせるための文を付ける
@@ -35,11 +36,11 @@ function isTodo(value: unknown): value is Todo {
   );
 }
 
-// 締め切りが正しい日付でなければ、その項目だけを外す
+// 締め切り・くり返しが正しくなければ、その項目だけを外す（くり返しは締め切りが無いと数えられない）
 function dropBadDue(todo: Todo): Todo {
-  if (todo.due === undefined || isDateKey(todo.due)) return todo;
   const fixed = { ...todo };
-  delete fixed.due;
+  if (fixed.due !== undefined && !isDateKey(fixed.due)) delete fixed.due;
+  if (fixed.repeat !== undefined && (!isRepeat(fixed.repeat) || !fixed.due)) delete fixed.repeat;
   return fixed;
 }
 
@@ -97,9 +98,10 @@ export function saveTodos(todos: Todo[]): string | null {
 }
 
 // 新しいやることを1件作る
-export function createTodo(text: string, due?: string): Todo {
+export function createTodo(text: string, due?: string, repeat?: Repeat): Todo {
   const todo: Todo = { id: newId(), text, done: false, createdAt: Date.now() };
   if (due) todo.due = due;
+  if (due && repeat) todo.repeat = repeat;
   return todo;
 }
 

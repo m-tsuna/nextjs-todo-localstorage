@@ -70,3 +70,40 @@ export function sortByDue<T extends { due?: string }>(items: T[]): T[] {
   const withoutDue = items.filter((t) => !t.due);
   return [...withDue, ...withoutDue];
 }
+
+// ===== くり返し =====
+export type Repeat = "daily" | "weekly" | "monthly";
+export const REPEAT_LABELS: Record<Repeat, string> = {
+  daily: "毎日",
+  weekly: "毎週",
+  monthly: "毎月",
+};
+export function isRepeat(value: unknown): value is Repeat {
+  return value === "daily" || value === "weekly" || value === "monthly";
+}
+
+// 日付に n 回分のくり返しを足す。毎月で次の月に無い日（31日など）は、その月の最後の日にする
+export function addRepeat(key: string, repeat: Repeat, n: number): string {
+  const { year, month, day } = parseKey(key);
+  if (repeat === "monthly") {
+    const total = month - 1 + n; // 0 から数えた月
+    const y = year + Math.floor(total / 12);
+    const m = (total % 12) + 1;
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate(); // 次の月の0日＝その月の最後の日
+    return toKey(y, m, Math.min(day, lastDay));
+  }
+  const d = new Date(Date.UTC(year, month - 1, day + (repeat === "daily" ? n : 7 * n)));
+  return toKey(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+// 次の回の締め切り：今の締め切りに1回分ずつ足して、今日より後になる最初の日
+// （遅れて完了しても、過去の日付の分がたまらない）
+export function nextDue(due: string, repeat: Repeat, today: string): string {
+  let n = 1;
+  let next = addRepeat(due, repeat, n);
+  while (daysBetween(today, next) <= 0) {
+    n += 1;
+    next = addRepeat(due, repeat, n);
+  }
+  return next;
+}

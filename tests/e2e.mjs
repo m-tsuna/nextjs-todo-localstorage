@@ -341,6 +341,73 @@ try {
     r22.length === 2 && r22.some((r) => r.text === "日付が壊れたやること" && r.due === "")
       && !(await bodyText()).includes("読めない"),
     JSON.stringify(r22));
+
+  // ===== 課題3 F9 くり返し =====
+  await page.evaluate(() => localStorage.clear());
+  await open();
+  // "12/25（金）" の形（アプリの formatDue と同じ）
+  const fmt = (key) => {
+    const [y, m, d] = key.split("-").map(Number);
+    return `${m}/${d}（${"日月火水木金土"[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
+  };
+
+  // T22b 日付が空のままくり返しを選ぶと、日付に今日が入る
+  await page.select("#new-repeat", "weekly");
+  await sleep(100);
+  const filledToday = await page.$eval("#new-due", (i) => i.value);
+  await add("ゴミ出し");
+  await sleep(100);
+  const r22b = (await rows())[0];
+  check("T22b", "日付が空のままくり返しを選ぶと今日が入り、一覧に 🔁 毎週 が出る",
+    filledToday === dayKey(0) && r22b.due.includes("今日まで") && r22b.due.includes("🔁 毎週")
+      && (await page.$eval("#new-repeat", (s) => s.value)) === "",
+    JSON.stringify({ filledToday, r22b }));
+
+  // T23 毎週のものを完了にする → 次の週の分ができ、お知らせに次の日付
+  await page.click('button[aria-label="「ゴミ出し」を完了にする"]');
+  await sleep(800);
+  const r23 = await rows();
+  const toast23 = (await bodyText()).includes(`「ゴミ出し」を完了にしました。次は ${fmt(dayKey(7))}`);
+  check("T23", "毎週のものを完了にすると、次の週の分ができ、お知らせに次の日付が出る",
+    r23.length === 1 && r23[0].text === "ゴミ出し" && r23[0].due.includes("あと7日")
+      && r23[0].due.includes("🔁 毎週") && toast23,
+    JSON.stringify({ r23, toast23 }));
+
+  // T26 完了 → 元に戻す：完了が戻り、作った次の回が消える
+  await clickByText("元に戻す");
+  await sleep(100);
+  const r26 = await rows();
+  await tab("完了");
+  await sleep(100);
+  const done26 = await texts();
+  await tab("未完了");
+  check("T26", "完了 → 元に戻すと、完了が戻り、作った次の回が消える",
+    r26.length === 1 && r26[0].due.includes("今日まで") && done26.length === 0,
+    JSON.stringify({ r26, done26 }));
+
+  // T24 3週間前が締め切りの毎週 → 次は今日より後の最初の日（あと7日）
+  await page.evaluate((k, due) => localStorage.setItem(k, JSON.stringify([
+    { id: "late-1", text: "遅れた毎週", done: false, createdAt: 1, due, repeat: "weekly" },
+  ])), KEY, dayKey(-21));
+  await open();
+  await page.click('button[aria-label="「遅れた毎週」を完了にする"]');
+  await sleep(800);
+  const r24 = await rows();
+  check("T24", "3週間前が締め切りの毎週を完了にすると、次は今日より後の最初の日になる",
+    r24.length === 1 && r24[0].due.includes("あと7日"), JSON.stringify(r24));
+
+  // T24b 編集でくり返しを変える → 元に戻す
+  const editBtn = 'button[aria-label="「遅れた毎週」を直す"]';
+  await page.click(editBtn);
+  await page.waitForSelector('select[aria-label="くり返しを直す"]');
+  await page.select('select[aria-label="くり返しを直す"]', "monthly");
+  await clickByText("保存");
+  await sleep(100);
+  const toMonthly = (await rows())[0].due.includes("🔁 毎月");
+  await clickByText("元に戻す");
+  await sleep(100);
+  check("T24b", "編集でくり返しを変えられ、元に戻すと前のくり返しに戻る",
+    toMonthly && (await rows())[0].due.includes("🔁 毎週"));
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);
   results.push({ ok: false });
