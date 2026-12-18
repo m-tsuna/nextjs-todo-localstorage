@@ -15,13 +15,18 @@ import {
 import {
   MAX_YEAR,
   MIN_YEAR,
+  REPEAT_LABELS,
   daysBetween,
   dueStatus,
   formatDue,
   isDateKey,
+  isRepeat,
+  nextDue,
+  parseKey,
   sortByDue,
   todayKey,
   type DueTone,
+  type Repeat,
 } from "@/lib/dates";
 
 // ===== 設定 =====
@@ -63,6 +68,7 @@ export default function TodoApp() {
   const [due, setDue] = useState(""); // 追加欄の締め切り（空なら無し）
   // 日付を途中までしか入れていない（ブラウザは値を「空」と伝えてくる）ときは true
   const [dueIncomplete, setDueIncomplete] = useState(false);
+  const [repeat, setRepeat] = useState<Repeat | "">(""); // 追加欄のくり返し（空なら無し）
   const [ask, setAsk] = useState<string | null>(null); // 追加の前に一言聞く文
   // 今日の日付。開いたときに決め、画面に戻ってきたときに決め直す（日付をまたいだとき用）
   const [today, setToday] = useState(todayKey);
@@ -71,6 +77,7 @@ export default function TodoApp() {
   const [editText, setEditText] = useState("");
   const [editDue, setEditDue] = useState("");
   const [editDueIncomplete, setEditDueIncomplete] = useState(false);
+  const [editRepeat, setEditRepeat] = useState<Repeat | "">("");
   const [toast, setToast] = useState<Toast | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -144,11 +151,12 @@ export default function TodoApp() {
         return;
       }
     }
-    const todo = createTodo(trimmed, due || undefined);
+    const todo = createTodo(trimmed, due || undefined, (due && repeat) || undefined);
     commit([todo, ...todosRef.current]); // 新しいものを一番上に（締め切りのあるものは表示のときに並べ替える）
     setText("");
     setDue("");
     setDueIncomplete(false);
+    setRepeat("");
     setAsk(null);
     if (filter === "done") setFilter("active"); // 追加したものが見える絞り込みにする
     showToast(`「${trimmed}」を追加しました`);
@@ -166,17 +174,16 @@ export default function TodoApp() {
       const current = todosRef.current.find((t) => t.id === todo.id);
       if (!current) return; // その間に別のタブで消されていたら何もしない
       const nextDone = !current.done;
-      commit(todosRef.current.map((t) => (t.id === todo.id ? { ...t, done: nextDone } : t)));
-      showToast(
-        nextDone ? `「${current.text}」を完了にしました` : `「${current.text}」を未完了に戻しました`,
-        () => {
-          // この行の「完了」だけを元に戻す（ほかの行の変更は消さない）
-          commit(
-            todosRef.current.map((t) => (t.id === todo.id ? { ...t, done: !nextDone } : t)),
-          );
-          setToast(null);
-        },
-      );
+      const { list, next } = setDone(todosRef.current, current.id, nextDone, todayKey());
+      commit(list);
+      const message = nextDone
+        ? `「${current.text}」を完了にしました${next?.due ? `。次は ${formatDue(next.due)}` : ""}`
+        : `「${current.text}」を未完了に戻しました`;
+      showToast(message, () => {
+        // 「元に戻す」も ☐ を押し直したのと同じ決まりで戻す（次の回の扱いも同じ）
+        commit(setDone(todosRef.current, current.id, !nextDone, todayKey()).list);
+        setToast(null);
+      });
     }, CHECK_SHOW_MS);
     checkTimers.current.set(todo.id, timer);
   }
@@ -203,6 +210,7 @@ export default function TodoApp() {
     setEditText(todo.text);
     setEditDue(todo.due ?? "");
     setEditDueIncomplete(false);
+    setEditRepeat(todo.repeat ?? "");
   }
 
   function saveEdit() {
@@ -210,14 +218,30 @@ export default function TodoApp() {
     const target = todosRef.current.find((t) => t.id === editingId);
     if (!value || !target || editDueInvalid) return;
     setEditingId(null);
-    const nextDue = editDue || undefined;
-    if (value === target.text && nextDue === target.due) return; // 変わっていなければ何もしない
-    // 直す前の文と締め切りを覚えておき、「元に戻す」ではこの2つだけを戻す
-    const before = { text: target.text, due: target.due };
-    commit(todosRef.current.map((t) => (t.id === target.id ? withFields(t, value, nextDue) : t)));
+    const after = {
+      text: value,
+      due: editDue || undefined,
+      repeat: (editDue && editRepeat) || undefined,
+      // 毎月の「もともとの日」は、日付もくり返しも変えていなければそのまま（変えたら新しい日付の日にする）
+      repeatDay: undefined as number | undefined,
+    };
+    if (after.due === target.due && after.repeat === target.repeat) after.repeatDay = target.repeatDay;
+    if (after.text === target.text && after.due === target.due && after.repeat === target.repeat) {
+      return; // 変わっていなければ何もしない
+    }
+    // 直す前の文・締め切り・くり返しを覚えておき、「元に戻す」ではこの3つだけを戻す
+    const before = { text: target.text, due: target.due, repeat: target.repeat, repeatDay: target.repeatDay };
+    const wasEdited = target.edited; // 「元に戻す」では、編集したしるしも前のままに戻す
+    // edited：編集したしるし（くり返しの次の回を、元の「未完了に戻す」で消さないため）
+    commit(todosRef.current.map((t) => (t.id === target.id ? withFields({ ...t, edited: true }, after) : t)));
     showToast(`「${value}」に直しました`, () => {
       commit(
-        todosRef.current.map((t) => (t.id === target.id ? withFields(t, before.text, before.due) : t)),
+        todosRef.current.map((t) => {
+          if (t.id !== target.id) return t;
+          const back = withFields(t, before);
+          if (!wasEdited) delete back.edited;
+          return back;
+        }),
       );
       setToast(null);
     });
@@ -312,6 +336,7 @@ export default function TodoApp() {
             onChange={(e) => {
               setDue(e.target.value);
               setDueIncomplete(e.target.validity.badInput);
+              if (!e.target.value) setRepeat(""); // くり返しは日付から数えるので、日付が空なら外す
               setAsk(null);
             }}
             // 途中まで入れたときは値が「空」のまま変わらず onChange が来ないので、キーを離したときと離れたときにも確かめる
@@ -326,6 +351,7 @@ export default function TodoApp() {
                 if (dueRef.current) dueRef.current.value = "";
                 setDue("");
                 setDueIncomplete(false);
+                setRepeat(""); // くり返しは日付から数えるので、一緒に外す
                 setAsk(null);
               }}
               className="min-h-11 rounded-md px-3 text-base underline"
@@ -333,6 +359,18 @@ export default function TodoApp() {
               日付を消す
             </button>
           )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <label htmlFor="new-repeat" className="text-base">
+            くり返し
+          </label>
+          <RepeatSelect
+            id="new-repeat"
+            value={repeat}
+            onChange={setRepeat}
+            disabled={!due || dueInvalid}
+          />
+          {!due && <span className="text-base text-slate-600">（締め切りを入れると選べます）</span>}
         </div>
         {dueInvalid && <DateError />}
         {ask && (
@@ -446,6 +484,7 @@ export default function TodoApp() {
                         onChange={(e) => {
                           setEditDue(e.target.value);
                           setEditDueIncomplete(e.target.validity.badInput);
+                          if (!e.target.value) setEditRepeat("");
                         }}
                         onKeyUp={(e) => setEditDueIncomplete(e.currentTarget.validity.badInput)}
                         onBlur={(e) => setEditDueIncomplete(e.currentTarget.validity.badInput)}
@@ -461,12 +500,19 @@ export default function TodoApp() {
                             if (editDueRef.current) editDueRef.current.value = "";
                             setEditDue("");
                             setEditDueIncomplete(false);
+                            setEditRepeat("");
                           }}
                           className="min-h-11 rounded-md px-3 text-base underline"
                         >
                           日付を消す
                         </button>
                       )}
+                      <RepeatSelect
+                        ariaLabel="くり返しを直す"
+                        value={editRepeat}
+                        onChange={setEditRepeat}
+                        disabled={!editDue || editDueInvalid}
+                      />
                       {editDueInvalid && <DateError />}
                     </div>
                     <button
@@ -498,7 +544,9 @@ export default function TodoApp() {
                       >
                         {todo.text}
                       </button>
-                      {todo.due && <DueBadge due={todo.due} today={today} done={shownDone} />}
+                      {todo.due && (
+                        <DueBadge due={todo.due} repeat={todo.repeat} today={today} done={shownDone} />
+                      )}
                     </div>
                     <button
                       type="button"
@@ -545,21 +593,101 @@ export default function TodoApp() {
   );
 }
 
-// 文と締め切りを入れ替えた1件を作る（締め切りが無いときは項目ごと消す）
-function withFields(todo: Todo, text: string, due: string | undefined): Todo {
-  const next: Todo = { ...todo, text };
-  if (due) next.due = due;
+// 文・締め切り・くり返しを入れ替えた1件を作る（無いものは項目ごと消す）
+function withFields(
+  todo: Todo,
+  fields: { text: string; due: string | undefined; repeat: Repeat | undefined; repeatDay: number | undefined },
+): Todo {
+  const next: Todo = { ...todo, text: fields.text };
+  if (fields.due) next.due = fields.due;
   else delete next.due;
+  if (fields.due && fields.repeat) next.repeat = fields.repeat;
+  else delete next.repeat;
+  if (fields.due && fields.repeat === "monthly") next.repeatDay = fields.repeatDay ?? parseKey(fields.due).day;
+  else delete next.repeatDay;
   return next;
 }
 
-// 文の下に出す締め切りの表示。完了したものは「〇日過ぎ」で責めず、日付だけを出す
-function DueBadge({ due, today, done }: { due: string; today: string; done: boolean }) {
+// 1件を完了・未完了にした一覧を作る。くり返しのものは、次の回もここで扱う
+// - 完了にしたとき：その1件から作った次の回（fromId が同じもの）がまだ無ければ1件作る
+//   （完了 → 未完了 → 完了 でも二重にならない。9999年を超えるなど日付が作れなければ作らない）
+// - 未完了に戻したとき：作った次の回が、まだ誰も手を付けていなければ消す
+//   （次の回が未完了で、一度も編集していない。元の1件をあとで直していても同じ）
+function setDone(todos: Todo[], id: string, done: boolean, today: string): { list: Todo[]; next: Todo | null } {
+  const target = todos.find((t) => t.id === id);
+  if (!target) return { list: todos, next: null };
+  const list = todos.map((t) => (t.id === id ? { ...t, done } : t));
   if (done) {
-    return <p className="px-1 text-base text-slate-500">📅 {formatDue(due)}</p>;
+    if (!target.repeat || !target.due || list.some((t) => t.fromId === id)) return { list, next: null };
+    const due = nextDue(target.due, target.repeat, today, target.repeatDay);
+    if (!due) return { list, next: null };
+    const next = { ...createTodo(target.text, due, target.repeat, target.repeatDay), fromId: id };
+    return { list: [next, ...list], next };
+  }
+  return { list: list.filter((t) => !(t.fromId === id && !t.done && !t.edited)), next: null };
+}
+
+// くり返しを選ぶ欄
+function RepeatSelect({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+  disabled,
+}: {
+  id?: string;
+  ariaLabel?: string;
+  value: Repeat | "";
+  onChange: (value: Repeat | "") => void;
+  disabled?: boolean;
+}) {
+  return (
+    <select
+      id={id}
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(isRepeat(e.target.value) ? e.target.value : "")}
+      className="min-h-11 rounded-lg border-2 border-slate-400 bg-white px-2 text-base disabled:bg-slate-100 disabled:text-slate-500"
+    >
+      <option value="">なし</option>
+      {(Object.keys(REPEAT_LABELS) as Repeat[]).map((r) => (
+        <option key={r} value={r}>
+          {REPEAT_LABELS[r]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// 文の下に出す締め切りとくり返しの表示。完了したものは「〇日過ぎ」で責めず、日付だけを出す
+function DueBadge({
+  due,
+  repeat,
+  today,
+  done,
+}: {
+  due: string;
+  repeat?: Repeat;
+  today: string;
+  done: boolean;
+}) {
+  const repeatLabel = repeat && <span className="ml-2 inline-block whitespace-nowrap text-slate-600">🔁 {REPEAT_LABELS[repeat]}</span>;
+  if (done) {
+    return (
+      <p className="px-1 text-base text-slate-500">
+        📅 {formatDue(due)}
+        {repeatLabel}
+      </p>
+    );
   }
   const { tone, label } = dueStatus(due, today);
-  return <p className={`px-1 text-base ${DUE_STYLE[tone]}`}>{label}</p>;
+  return (
+    <p className={`px-1 text-base ${DUE_STYLE[tone]}`}>
+      {label}
+      {repeatLabel}
+    </p>
+  );
 }
 
 // 日付が正しくないときの知らせ（何が起きたか → どうすればよいか）
