@@ -5,6 +5,9 @@
 // ===== 設定 =====
 // この日数以内の締め切りは「もうすぐ」として目立たせる（今日は別扱い）
 export const SOON_DAYS = 2;
+// 受け付ける年の範囲（日付欄は5けたの年も入れられてしまうため。100年より前は計算もずれる）
+export const MIN_YEAR = 1900;
+export const MAX_YEAR = 9999;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 // 今日の日付を "YYYY-MM-DD" で返す（その端末の時刻で）
@@ -24,10 +27,11 @@ export function parseKey(key: string): { year: number; month: number; day: numbe
   return { year, month, day };
 }
 
-// 正しい日付の文字かを確かめる（保存データの確認に使う）
+// 正しい日付の文字かを確かめる（入力と保存データの確認に使う）
 export function isDateKey(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const { year, month, day } = parseKey(value);
+  if (year < MIN_YEAR || year > MAX_YEAR) return false;
   const d = new Date(Date.UTC(year, month - 1, day));
   return d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
 }

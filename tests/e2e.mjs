@@ -279,6 +279,33 @@ try {
     changed.due.includes("あと2日") && cleared.due === "" && restored.due.includes("あと7日"),
     JSON.stringify({ changed, cleared, restored }));
 
+  // T21b レビューの指摘：年が5けたの日付は押せない・日付を消すと問いかけも消える・すべては未完了が先
+  await setDate("#new-due", "20266-12-25");
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.type("#new-todo", "年が5けた");
+  await sleep(100);
+  const badYear = await page.$eval("button[type=submit]", (b) => b.disabled)
+    && (await bodyText()).includes("日付が正しくありません →");
+  await clickByText("日付を消す");
+  await setDate("#new-due", dayKey(-1));
+  await page.click("button[type=submit]");
+  await sleep(100);
+  await clickByText("日付を消す");
+  await sleep(100);
+  const askGone = !(await bodyText()).includes("締め切りが過去の日付");
+  await page.click("button[type=submit]");
+  await sleep(100);
+  // 過ぎた課題を完了にして「すべて」を見る
+  await page.click('button[aria-label="「過ぎた課題」を完了にする"]');
+  await sleep(800);
+  await tab("すべて");
+  await sleep(100);
+  const allOrder = await texts();
+  await tab("未完了");
+  check("T21b", "年が5けたの日付は押せない・日付を消すと問いかけも消える・すべては未完了が先",
+    badYear && askGone && allOrder[allOrder.length - 1] === "過ぎた課題",
+    JSON.stringify({ badYear, askGone, allOrder }));
+
   // T22 前の版の形（締め切りなし）のデータもそのまま読める
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([
     { id: "old-1", text: "前の版のやること", done: false, createdAt: 1 },

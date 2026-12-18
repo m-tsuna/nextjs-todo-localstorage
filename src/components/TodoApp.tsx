@@ -12,7 +12,17 @@ import {
   saveTodos,
   type Todo,
 } from "@/lib/storage";
-import { daysBetween, dueStatus, formatDue, sortByDue, todayKey, type DueTone } from "@/lib/dates";
+import {
+  MAX_YEAR,
+  MIN_YEAR,
+  daysBetween,
+  dueStatus,
+  formatDue,
+  isDateKey,
+  sortByDue,
+  todayKey,
+  type DueTone,
+} from "@/lib/dates";
 
 // ===== 設定 =====
 const CHECK_SHOW_MS = 500; // ☑ を見せてから一覧を動かすまでの時間
@@ -105,9 +115,12 @@ export default function TodoApp() {
 
   // ===== 追加 =====
   const trimmed = text.trim();
+  // 年を5けたで入れた など、保存しても読み直せない日付は受け付けない
+  const dueInvalid = due !== "" && !isDateKey(due);
+  const editDueInvalid = editDue !== "" && !isDateKey(editDue);
 
   function addTodo(force: boolean) {
-    if (!trimmed) return;
+    if (!trimmed || dueInvalid) return;
     if (!force) {
       // 同じ文の未完了がある・締め切りが過去 のときは、一言聞く（押し間違い・打ち間違いを防ぐ）
       const questions: string[] = [];
@@ -184,7 +197,7 @@ export default function TodoApp() {
   function saveEdit() {
     const value = editText.trim();
     const target = todosRef.current.find((t) => t.id === editingId);
-    if (!value || !target) return;
+    if (!value || !target || editDueInvalid) return;
     setEditingId(null);
     const nextDue = editDue || undefined;
     if (value === target.text && nextDue === target.due) return; // 変わっていなければ何もしない
@@ -208,8 +221,11 @@ export default function TodoApp() {
   const filtered = todos.filter((t) =>
     filter === "all" ? true : filter === "done" ? t.done : !t.done,
   );
-  // 未完了・すべては締め切りの近い順。完了は今までどおり（完了にした順）
-  const visible = filter === "done" ? filtered : sortByDue(filtered);
+  // 未完了は締め切りの近い順。完了は今までどおり。すべては「未完了（近い順）→ 完了」
+  const visible =
+    filter === "done"
+      ? filtered
+      : [...sortByDue(filtered.filter((t) => !t.done)), ...filtered.filter((t) => t.done)];
   const emptyMessage =
     todos.length === 0
       ? "まだ何もありません。上の欄にやることを書いて「追加」を押してください。"
@@ -265,7 +281,7 @@ export default function TodoApp() {
           />
           <button
             type="submit"
-            disabled={!trimmed}
+            disabled={!trimmed || dueInvalid}
             className="min-h-12 rounded-lg bg-blue-700 px-5 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
           >
             ＋ 追加
@@ -278,6 +294,8 @@ export default function TodoApp() {
           <input
             id="new-due"
             type="date"
+            min={`${MIN_YEAR}-01-01`}
+            max={`${MAX_YEAR}-12-31`}
             value={due}
             onChange={(e) => {
               setDue(e.target.value);
@@ -288,13 +306,17 @@ export default function TodoApp() {
           {due && (
             <button
               type="button"
-              onClick={() => setDue("")}
+              onClick={() => {
+                setDue("");
+                setAsk(null);
+              }}
               className="min-h-11 rounded-md px-3 text-base underline"
             >
               日付を消す
             </button>
           )}
         </div>
+        {dueInvalid && <DateError />}
         {ask && (
           <div role="alert" className="mt-2 rounded-lg bg-amber-50 p-3 text-base">
             <p>
@@ -399,6 +421,8 @@ export default function TodoApp() {
                       <input
                         type="date"
                         aria-label="締め切りを直す"
+                        min={`${MIN_YEAR}-01-01`}
+                        max={`${MAX_YEAR}-12-31`}
                         value={editDue}
                         onChange={(e) => setEditDue(e.target.value)}
                         onKeyDown={(e) => {
@@ -415,10 +439,11 @@ export default function TodoApp() {
                           日付を消す
                         </button>
                       )}
+                      {editDueInvalid && <DateError />}
                     </div>
                     <button
                       type="submit"
-                      disabled={!editText.trim()}
+                      disabled={!editText.trim() || editDueInvalid}
                       className="min-h-11 rounded-md bg-blue-700 px-3 font-bold text-white disabled:bg-slate-300 disabled:text-slate-600"
                     >
                       保存
@@ -507,4 +532,14 @@ function DueBadge({ due, today, done }: { due: string; today: string; done: bool
   }
   const { tone, label } = dueStatus(due, today);
   return <p className={`px-1 text-base ${DUE_STYLE[tone]}`}>{label}</p>;
+}
+
+// 日付が正しくないときの知らせ（何が起きたか → どうすればよいか）
+function DateError() {
+  return (
+    <p role="alert" className="w-full text-base font-bold text-red-700">
+      <span aria-hidden="true">⚠ </span>
+      日付が正しくありません → 年は {MIN_YEAR}〜{MAX_YEAR} の4けたで入れるか、「日付を消す」を押してください。
+    </p>
+  );
 }
