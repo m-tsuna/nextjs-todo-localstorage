@@ -31,9 +31,16 @@ function isTodo(value: unknown): value is Todo {
     typeof v.id === "string" &&
     typeof v.text === "string" &&
     typeof v.done === "boolean" &&
-    typeof v.createdAt === "number" &&
-    (v.due === undefined || isDateKey(v.due))
+    typeof v.createdAt === "number"
   );
+}
+
+// 締め切りが正しい日付でなければ、その項目だけを外す
+function dropBadDue(todo: Todo): Todo {
+  if (todo.due === undefined || isDateKey(todo.due)) return todo;
+  const fixed = { ...todo };
+  delete fixed.due;
+  return fixed;
 }
 
 // 保存してある一覧を読む
@@ -54,7 +61,8 @@ export function loadTodos(): LoadResult {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) throw new Error("一覧の形ではありません");
-    const todos = parsed.filter(isTodo);
+    // 締め切りだけが壊れているときは、締め切りを外してやること自体は残す（丸ごと消さない）
+    const todos = parsed.filter(isTodo).map(dropBadDue);
     const skipped = parsed.length - todos.length;
     return {
       todos,

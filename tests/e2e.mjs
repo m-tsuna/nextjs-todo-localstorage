@@ -285,7 +285,7 @@ try {
   await page.type("#new-todo", "年が5けた");
   await sleep(100);
   const badYear = await page.$eval("button[type=submit]", (b) => b.disabled)
-    && (await bodyText()).includes("日付が正しくありません →");
+    && (await bodyText()).includes("日付が正しくないか、途中までしか入っていません →");
   await clickByText("日付を消す");
   await setDate("#new-due", dayKey(-1));
   await page.click("button[type=submit]");
@@ -306,14 +306,40 @@ try {
     badYear && askGone && allOrder[allOrder.length - 1] === "過ぎた課題",
     JSON.stringify({ badYear, askGone, allOrder }));
 
+  // T21c レビューの指摘：日付を途中まで入れたら押せない → 日付を消すと押せる
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.type("#new-todo", "日付が途中");
+  await page.click("#new-due");
+  await page.keyboard.type("2026"); // 年だけ入れて、月・日は空のまま
+  await sleep(100);
+  const partial = await page.evaluate(() => ({
+    value: document.querySelector("#new-due").value,
+    badInput: document.querySelector("#new-due").validity.badInput,
+    disabled: document.querySelector("button[type=submit]").disabled,
+    msg: document.body.innerText.includes("途中までしか入っていません"),
+  }));
+  await clickByText("日付を消す");
+  await sleep(100);
+  const afterClear = await page.evaluate(() => ({
+    badInput: document.querySelector("#new-due").validity.badInput,
+    disabled: document.querySelector("button[type=submit]").disabled,
+  }));
+  check("T21c", "日付を途中まで入れると押せず知らせる・日付を消すと押せる",
+    partial.badInput && partial.disabled && partial.msg && !afterClear.badInput && !afterClear.disabled,
+    JSON.stringify({ partial, afterClear }));
+  await page.$eval("#new-todo", (i) => i.select());
+  await page.keyboard.press("Backspace");
+
   // T22 前の版の形（締め切りなし）のデータもそのまま読める
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([
     { id: "old-1", text: "前の版のやること", done: false, createdAt: 1 },
+    { id: "bad-due", text: "日付が壊れたやること", done: false, createdAt: 2, due: null },
   ])), KEY);
   await open();
   const r22 = await rows();
-  check("T22", "前の版の形のデータも表示される",
-    r22.length === 1 && r22[0].text === "前の版のやること" && !(await bodyText()).includes("読めない"),
+  check("T22", "前の版の形のデータも表示される・日付が壊れていても、やることは残る",
+    r22.length === 2 && r22.some((r) => r.text === "日付が壊れたやること" && r.due === "")
+      && !(await bodyText()).includes("読めない"),
     JSON.stringify(r22));
 } catch (e) {
   console.error("テストが途中で止まりました：", e.message);

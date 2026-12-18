@@ -27,6 +27,7 @@ import {
 // ===== 設定 =====
 const CHECK_SHOW_MS = 500; // ☑ を見せてから一覧を動かすまでの時間
 const TOAST_MS = 6000; // お知らせ（「元に戻す」付き）を出しておく時間
+const TODAY_CHECK_MS = 60_000; // 開きっぱなしで0時をまたいでも、この間隔で「今日」を決め直す
 
 type Filter = "active" | "done" | "all";
 const FILTERS: { key: Filter; label: string }[] = [
@@ -60,6 +61,8 @@ export default function TodoApp() {
   const [filter, setFilter] = useState<Filter>("active"); // よく使う「未完了」を最初に出す
   const [text, setText] = useState("");
   const [due, setDue] = useState(""); // 追加欄の締め切り（空なら無し）
+  // 日付を途中までしか入れていない（ブラウザは値を「空」と伝えてくる）ときは true
+  const [dueIncomplete, setDueIncomplete] = useState(false);
   const [ask, setAsk] = useState<string | null>(null); // 追加の前に一言聞く文
   // 今日の日付。開いたときに決め、画面に戻ってきたときに決め直す（日付をまたいだとき用）
   const [today, setToday] = useState(todayKey);
@@ -67,9 +70,13 @@ export default function TodoApp() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editDue, setEditDue] = useState("");
+  const [editDueIncomplete, setEditDueIncomplete] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  // 入れかけの日付は値が「空」なので、消すときは欄を直接空にする
+  const dueRef = useRef<HTMLInputElement>(null);
+  const editDueRef = useRef<HTMLInputElement>(null);
   const toastSeq = useRef(0); // お知らせの通し番号（出し直したことを画面に伝える）
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const checkTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -101,11 +108,13 @@ export default function TodoApp() {
     window.addEventListener("storage", onStorage);
     // 開きっぱなしで日付が変わっても「あと○日」がずれないよう、戻ってきたら今日を決め直す
     const refreshToday = () => setToday(todayKey());
+    const todayTimer = setInterval(refreshToday, TODAY_CHECK_MS);
     window.addEventListener("focus", refreshToday);
     document.addEventListener("visibilitychange", refreshToday);
     const timers = checkTimers.current;
     return () => {
       window.removeEventListener("storage", onStorage);
+      clearInterval(todayTimer);
       window.removeEventListener("focus", refreshToday);
       document.removeEventListener("visibilitychange", refreshToday);
       timers.forEach(clearTimeout);
@@ -116,8 +125,8 @@ export default function TodoApp() {
   // ===== 追加 =====
   const trimmed = text.trim();
   // 年を5けたで入れた など、保存しても読み直せない日付は受け付けない
-  const dueInvalid = due !== "" && !isDateKey(due);
-  const editDueInvalid = editDue !== "" && !isDateKey(editDue);
+  const dueInvalid = dueIncomplete || (due !== "" && !isDateKey(due));
+  const editDueInvalid = editDueIncomplete || (editDue !== "" && !isDateKey(editDue));
 
   function addTodo(force: boolean) {
     if (!trimmed || dueInvalid) return;
@@ -139,6 +148,7 @@ export default function TodoApp() {
     commit([todo, ...todosRef.current]); // 新しいものを一番上に（締め切りのあるものは表示のときに並べ替える）
     setText("");
     setDue("");
+    setDueIncomplete(false);
     setAsk(null);
     if (filter === "done") setFilter("active"); // 追加したものが見える絞り込みにする
     showToast(`「${trimmed}」を追加しました`);
@@ -192,6 +202,7 @@ export default function TodoApp() {
     setEditingId(todo.id);
     setEditText(todo.text);
     setEditDue(todo.due ?? "");
+    setEditDueIncomplete(false);
   }
 
   function saveEdit() {
@@ -293,21 +304,28 @@ export default function TodoApp() {
           </label>
           <input
             id="new-due"
+            ref={dueRef}
             type="date"
             min={`${MIN_YEAR}-01-01`}
             max={`${MAX_YEAR}-12-31`}
             value={due}
             onChange={(e) => {
               setDue(e.target.value);
+              setDueIncomplete(e.target.validity.badInput);
               setAsk(null);
             }}
+            // 途中まで入れたときは値が「空」のまま変わらず onChange が来ないので、キーを離したときと離れたときにも確かめる
+            onKeyUp={(e) => setDueIncomplete(e.currentTarget.validity.badInput)}
+            onBlur={(e) => setDueIncomplete(e.currentTarget.validity.badInput)}
             className="min-h-11 rounded-lg border-2 border-slate-400 bg-white px-2 text-base"
           />
-          {due && (
+          {(due || dueIncomplete) && (
             <button
               type="button"
               onClick={() => {
+                if (dueRef.current) dueRef.current.value = "";
                 setDue("");
+                setDueIncomplete(false);
                 setAsk(null);
               }}
               className="min-h-11 rounded-md px-3 text-base underline"
@@ -419,21 +437,31 @@ export default function TodoApp() {
                     />
                     <div className="flex w-full flex-wrap items-center gap-2">
                       <input
+                        ref={editDueRef}
                         type="date"
                         aria-label="締め切りを直す"
                         min={`${MIN_YEAR}-01-01`}
                         max={`${MAX_YEAR}-12-31`}
                         value={editDue}
-                        onChange={(e) => setEditDue(e.target.value)}
+                        onChange={(e) => {
+                          setEditDue(e.target.value);
+                          setEditDueIncomplete(e.target.validity.badInput);
+                        }}
+                        onKeyUp={(e) => setEditDueIncomplete(e.currentTarget.validity.badInput)}
+                        onBlur={(e) => setEditDueIncomplete(e.currentTarget.validity.badInput)}
                         onKeyDown={(e) => {
                           if (e.key === "Escape") setEditingId(null);
                         }}
                         className="min-h-11 rounded-md border-2 border-slate-400 bg-white px-2 text-base"
                       />
-                      {editDue && (
+                      {(editDue || editDueIncomplete) && (
                         <button
                           type="button"
-                          onClick={() => setEditDue("")}
+                          onClick={() => {
+                            if (editDueRef.current) editDueRef.current.value = "";
+                            setEditDue("");
+                            setEditDueIncomplete(false);
+                          }}
                           className="min-h-11 rounded-md px-3 text-base underline"
                         >
                           日付を消す
@@ -539,7 +567,7 @@ function DateError() {
   return (
     <p role="alert" className="w-full text-base font-bold text-red-700">
       <span aria-hidden="true">⚠ </span>
-      日付が正しくありません → 年は {MIN_YEAR}〜{MAX_YEAR} の4けたで入れるか、「日付を消す」を押してください。
+      日付が正しくないか、途中までしか入っていません → 年（{MIN_YEAR}〜{MAX_YEAR} の4けた）・月・日をすべて入れるか、「日付を消す」を押してください。
     </p>
   );
 }
